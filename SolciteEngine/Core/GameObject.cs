@@ -564,6 +564,14 @@ public sealed class GameObject
         foreach (var part in _model.Parts)
         {
             depthShader.SetSkinning(part.Mesh.Skin != null ? Animator : null);
+            var diffuse = Material.DiffuseMap ?? part.Material.DiffuseMap;
+            depthShader.SetBool("uCutout", diffuse != null);
+            if (diffuse != null)
+            {
+                depthShader.SetFloat("uAlphaCutoff", AlphaCutoff(part.Material));
+                depthShader.SetVector2("uUvScale", Material.UvScale * part.Material.UvScale);
+                diffuse.Bind(TextureUnit.Texture0);
+            }
             part.Mesh.Draw();
         }
     }
@@ -582,11 +590,15 @@ public sealed class GameObject
         shader.SetFloat("uSpecularStrength", Material.SpecularStrength);
         shader.SetVector2("uUvScale", Material.UvScale * part.UvScale);
         shader.SetBool("uUnlit", Material.Unlit || part.Unlit);
+        shader.SetFloat("uAlphaCutoff", AlphaCutoff(part));
 
         BindMap(shader, diffuse, TextureUnit.Texture0, "uHasDiffuse");
         BindMap(shader, specular, TextureUnit.Texture1, "uHasSpecular");
         BindMap(shader, normal, TextureUnit.Texture2, "uHasNormal");
     }
+
+    // Opaque surfaces are cut at half opacity. Blended ones only lose the fully clear pixels, so soft alpha still fades.
+    private float AlphaCutoff(Material part) => Material.IsTransparent || part.IsTransparent ? 0.01f : 0.5f;
 
     private static void BindMap(Shader shader, Texture? texture, TextureUnit unit, string flag)
     {

@@ -95,6 +95,7 @@ public sealed class OcclusionCuller : IDisposable
             {
                 any = true;
                 depthShader.Use();
+                depthShader.SetBool("uCutout", false);
                 depthShader.SetMatrix4("uLightSpace", viewProjection);
                 GL.ColorMask(false, false, false, false);
                 GL.DepthMask(false);

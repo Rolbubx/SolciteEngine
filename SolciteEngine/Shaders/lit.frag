@@ -58,6 +58,7 @@ uniform float uSpecularStrength;
 uniform bool uUnlit;
 uniform bool uReceiveShadow;
 uniform bool uHasDiffuse;
+uniform float uAlphaCutoff;   // texture pixels less opaque than this are cut away (leaves, grass, fences)
 uniform bool uHasSpecular;
 uniform bool uHasNormal;
 uniform sampler2D uDiffuseMap;
@@ -315,7 +316,11 @@ void main()
 {
     vec4 base = vec4(uColor.rgb, uColor.a) * vec4(fs.color.rgb, fs.color.a);
     if (uHasDiffuse)
-        base *= texture(uDiffuseMap, fs.uv);
+    {
+        vec4 texel = texture(uDiffuseMap, fs.uv);
+        if (texel.a < uAlphaCutoff) discard;
+        base *= texel;
+    }
 
     if (uHighlight.a > 0.0)
     {
