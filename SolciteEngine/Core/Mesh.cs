@@ -10,6 +10,12 @@ public sealed class Mesh : IDisposable
     private int _vao, _vbo, _ebo, _skinVbo;
     private bool _disposed;
 
+    /// <summary>
+    /// True when there is no graphics context (unit tests, tools): meshes keep their CPU data (collision, physics) and skip
+    /// the GPU upload. Set it before creating any mesh.
+    /// </summary>
+    public static bool Headless { get; set; }
+
     public Vertex[] Vertices { get; }
 
     /// <summary>Bone indices and weights per vertex for an animated model (null for ordinary meshes).</summary>
@@ -34,7 +40,7 @@ public sealed class Mesh : IDisposable
 
         RecalculateBounds();
 
-        Upload();
+        if (!Headless) Upload();
     }
 
     // Kept from before the project was renamed: existing data files start with these bytes.
@@ -210,6 +216,7 @@ public sealed class Mesh : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (Headless) return;
         GL.DeleteVertexArray(_vao);
         GL.DeleteBuffer(_vbo);
         GL.DeleteBuffer(_ebo);

@@ -563,6 +563,12 @@ public sealed partial class MapEditor
             else CreateTerrain();
         }
 
+        g.SeparatorText("Physics");
+        if (g.MenuItem("Physics crate", icon: IconKind.Cube)) AddPhysicsBody("Cube", CollisionMode.Box, front);
+        if (g.MenuItem("Physics ball", icon: IconKind.Sphere)) AddPhysicsBody("Sphere", CollisionMode.Sphere, front, bounciness: 0.6f);
+        if (g.MenuItem("Physics capsule", icon: IconKind.Sphere)) AddPhysicsBody("Capsule", CollisionMode.Capsule, front);
+        if (g.MenuItem("Crate pyramid + ball", icon: IconKind.Cube)) AddCratePyramid();
+
         g.SeparatorText("Gameplay");
         if (g.MenuItem("Player (capsule)", icon: IconKind.Sphere)) AddPlayer();
         if (g.MenuItem("Camera", icon: IconKind.Camera)) AddCamera();
@@ -760,19 +766,15 @@ public sealed partial class MapEditor
             g.PopId();
         }
 
-        if (Scripts.Types.Count == 0)
+        if (Scripts.Types.Count == 0) g.TextDim("No project scripts compiled yet (Project > Scripts, or the Console for errors).");
+
+        var addable = ScriptWorkspace.BuiltInTypes.Concat(Scripts.Types).ToList();
+        var names = addable.Select(t => t.Name).ToList();
+        int choice = -1;
+        if (g.Combo("Add script", ref choice, names) && choice >= 0)
         {
-            g.TextDim("No scripts compiled yet (Project > Scripts, or the Console for errors).");
-        }
-        else
-        {
-            var names = Scripts.Types.Select(t => t.Name).ToList();
-            int choice = -1;
-            if (g.Combo("Add script", ref choice, names) && choice >= 0)
-            {
-                obj.AddScript(Scripts.Types[choice]);
-                Say($"Attached {names[choice]} to '{obj.Name}'.");
-            }
+            obj.AddScript(addable[choice]);
+            Say($"Attached {names[choice]} to '{obj.Name}'.");
         }
 
         g.Spacing(2f);

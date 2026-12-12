@@ -115,6 +115,12 @@ public sealed class ScriptWorkspace : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// Scripts that ship with the engine (the physics ones): offered by "Add script" next to the project's own, and kept
+    /// as they are when the project's scripts are recompiled.
+    /// </summary>
+    public static IReadOnlyList<Type> BuiltInTypes { get; } = new[] { typeof(Scripting.Rigidbody), typeof(Scripting.HingeJoint), typeof(Scripting.BallJoint), typeof(Scripting.FixedJoint), typeof(Scripting.SpringJoint) };
+
     /// <summary>Compiles every file in the Scripts folder. On success <see cref="Types"/> is replaced.</summary>
     public ScriptCompileResult Compile()
     {
@@ -162,6 +168,7 @@ public sealed class ScriptWorkspace : IDisposable
             foreach (var old in obj.Scripts.ToList())
             {
                 var type = Types.FirstOrDefault(t => t.FullName == old.GetType().FullName);
+                if (type == null && BuiltInTypes.Contains(old.GetType())) continue;   // part of the engine, not of Scripts/
                 if (type == null)
                 {
                     Log.Warn($"Script '{old.GetType().Name}' on '{obj.Name}' no longer exists in Scripts/; kept the old version.");

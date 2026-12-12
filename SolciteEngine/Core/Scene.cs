@@ -66,6 +66,35 @@ public sealed class Scene : IDisposable
     /// </summary>
     public bool Simulate { get; set; } = true;
 
+    // ---- physics ---------------------------------------------------------------------------------
+
+    /// <summary>Gravity for every <see cref="Scripting.Rigidbody"/> in m/s² (default: 9.81 down).</summary>
+    public Vector3 Gravity { get; set; } = new(0f, -9.81f, 0f);
+
+    /// <summary>The rigid-body simulation: null until the first <see cref="Scripting.Rigidbody"/> starts, and again once the last one is gone.</summary>
+    public Physics.PhysicsWorld? Physics { get; private set; }
+
+    internal Physics.PhysicsWorld GetPhysics() => Physics ??= new Physics.PhysicsWorld(this);
+
+    /// <summary>The closest solid thing along the ray in the physics world (bodies and static colliders; never triggers). See <see cref="Physics.PhysicsWorld.Raycast"/>.</summary>
+    public bool PhysicsRaycast(Vector3 origin, Vector3 direction, float maxDistance, out Physics.PhysicsHit hit, GameObject? ignore = null) =>
+        GetPhysics().Raycast(origin, direction, maxDistance, out hit, ignore);
+
+    /// <summary>A sphere swept along the direction: the first solid thing it touches. See <see cref="Physics.PhysicsWorld.SphereCast"/>.</summary>
+    public bool PhysicsSphereCast(Vector3 origin, float radius, Vector3 direction, float maxDistance, out Physics.PhysicsHit hit, GameObject? ignore = null) =>
+        GetPhysics().SphereCast(origin, radius, direction, maxDistance, out hit, ignore);
+
+    /// <summary>Every solid object a sphere overlaps, by exact shape. See <see cref="Physics.PhysicsWorld.OverlapSphere"/>.</summary>
+    public List<GameObject> PhysicsOverlapSphere(Vector3 center, float radius, GameObject? ignore = null) =>
+        GetPhysics().OverlapSphere(center, radius, ignore);
+
+    internal void ReleasePhysics(Physics.PhysicsWorld world)
+    {
+        if (Physics != world) return;
+        Physics = null;
+        world.Dispose();
+    }
+
     // ---- weather ---------------------------------------------------------------------------------
 
     /// <summary>The rain (null = dry): <c>scene.Rain = new Rain { Intensity = 0.7f };</c> Drives the storm sky, fog, wet ground and puddles.</summary>
@@ -189,6 +218,7 @@ public sealed class Scene : IDisposable
         _waters.Clear();
         foreach (var sound in _sounds) sound.Stop();
         _sounds.Clear();
+        if (Physics is { } physics) ReleasePhysics(physics);
     }
 
     public void AddLight(PointLight light)
@@ -358,6 +388,8 @@ public sealed class Scene : IDisposable
         Sun?.Update(this, deltaTime);
         Skybox?.Physical?.Update(deltaTime);
         foreach (var water in _waters) water.Update(deltaTime);
+
+        if (Simulate) Physics?.Advance(deltaTime);   // fixed steps first, so scripts see where things landed
 
         _updateBuffer.Clear();
         _updateBuffer.AddRange(_roots);

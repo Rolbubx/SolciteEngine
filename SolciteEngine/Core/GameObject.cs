@@ -421,6 +421,31 @@ public sealed class GameObject
         foreach (var child in _children.ToArray()) child.Update(deltaTime);
     }
 
+    /// <summary>Calls <see cref="Script.OnFixedUpdate"/> on this object and its children (the physics world does this before each step).</summary>
+    internal void RunFixedUpdate(float fixedDeltaTime)
+    {
+        if (!Enabled || IsDestroyed) return;
+        if (_scripts.Count > 0)
+        {
+            foreach (var script in _scripts.ToArray())
+            {
+                if (IsDestroyed) return;
+                if (!script.Enabled || !script.Started) continue;
+                try
+                {
+                    script.OnFixedUpdate(fixedDeltaTime);
+                }
+                catch (Exception e)
+                {
+                    script.Enabled = false;
+                    Log.Error($"Script {script.GetType().Name} on '{Name}' failed and was disabled: {e.Message}");
+                }
+            }
+        }
+        if (_children.Count == 0) return;
+        foreach (var child in _children.ToArray()) child.RunFixedUpdate(fixedDeltaTime);
+    }
+
     /// <summary>Calls <see cref="Script.OnLateUpdate"/> once every object has updated (the scene does this each frame).</summary>
     public void LateUpdate(float deltaTime)
     {

@@ -65,6 +65,12 @@ public abstract class Script
     /// <summary>Called every frame while the scene is running.</summary>
     public virtual void OnUpdate(float deltaTime) { }
 
+    /// <summary>
+    /// Called before every physics step, at a fixed rate (60 times a second whatever the frame rate; zero, one or several
+    /// times per frame). The place to push a <see cref="Rigidbody"/> with <c>AddForce</c>.
+    /// </summary>
+    public virtual void OnFixedUpdate(float fixedDeltaTime) { }
+
     /// <summary>Called every frame after every object's <see cref="OnUpdate"/>: the place for cameras that follow something.</summary>
     public virtual void OnLateUpdate(float deltaTime) { }
 
@@ -78,6 +84,18 @@ public abstract class Script
 
     /// <summary>This object (or something it moved with <c>MoveAndSlide</c>) touched <paramref name="other"/>.</summary>
     public virtual void OnCollision(GameObject other, Vector3 normal) { }
+
+    /// <summary>A <see cref="Rigidbody"/> of this object started touching <paramref name="other"/> (normal: the contact surface's direction, pointing away from <paramref name="other"/>).</summary>
+    public virtual void OnCollisionEnter(GameObject other, Vector3 normal) { }
+
+    /// <summary>This object's <see cref="Rigidbody"/> stopped touching <paramref name="other"/>.</summary>
+    public virtual void OnCollisionExit(GameObject other) { }
+
+    /// <summary>A <see cref="Rigidbody"/> entered this object's trigger (a Rigidbody with <c>IsTrigger</c>), or this object entered another's.</summary>
+    public virtual void OnTriggerEnter(GameObject other) { }
+
+    /// <summary>A <see cref="Rigidbody"/> left this object's trigger.</summary>
+    public virtual void OnTriggerExit(GameObject other) { }
 
     /// <summary>The script is removed or its object is destroyed.</summary>
     public virtual void OnDestroy() { }

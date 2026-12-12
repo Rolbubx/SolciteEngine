@@ -48,6 +48,11 @@ public static class ParameterEditor
             int index = Array.IndexOf(names, value!.ToString());
             return g.Combo(label, ref index, names) && p.TrySet(names[index]);
         }
+        if (type == typeof(string))
+        {
+            string v = (string?)value ?? "";
+            return g.InputText(label, ref v, "") && p.TrySet(v);
+        }
         if (type == typeof(Vector2))
         {
             var v = (Vector2)value!;

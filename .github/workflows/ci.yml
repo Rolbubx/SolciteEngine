@@ -149,6 +149,11 @@ jobs:
             echo "::error::The editor package contains a game. No game may ship inside the editor."
             exit 1
           fi
+          # The editor compiles a project's scripts with Roslyn when it opens it: without it, it crashes there
+          if [ ! -e out/editor/Microsoft.CodeAnalysis.dll ] || [ ! -e out/editor/Microsoft.CodeAnalysis.CSharp.dll ]; then
+            echo "::error::The editor package has no Roslyn (Microsoft.CodeAnalysis*.dll): it would crash when opening a project."
+            exit 1
+          fi
 
       # The game: a trimmed ReadyToRun build that runs without .NET installed (no C++ tools needed, unlike Native AOT).
       - name: Publish the game

@@ -14,4 +14,10 @@ public enum CollisionMode
 
     /// <summary>Every triangle of the model (exact; uses a BVH so large imported models stay fast).</summary>
     Mesh,
+
+    /// <summary>
+    /// A capsule fitted to the model's bounding box (upright along Y). For <see cref="SolciteEngine.Scripting.Rigidbody"/>
+    /// characters and barrels; <see cref="Scene.MoveAndSlide"/> treats it as the bounding box.
+    /// </summary>
+    Capsule,
 }

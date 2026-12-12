@@ -37,6 +37,7 @@ public sealed partial class MapEditor : IDisposable
     private readonly TransformGizmo _gizmo;
     private readonly LightMarkers _markers;
     private readonly BrushRing _ring;
+    private readonly ColliderOutline _colliderOutline;
     private readonly List<(string text, bool error)> _output = new();
     private readonly Dictionary<GameObject, (Vector3 position, Quaternion rotation, Vector3 scale, bool enabled, bool visible)> _snapshot = new();
     private readonly HashSet<GameObject> _existedAtPlay = new();
@@ -90,6 +91,7 @@ public sealed partial class MapEditor : IDisposable
         Scene.Add(_waterOutline);
         _markers = new LightMarkers(Scene);
         _ring = new BrushRing(Scene);
+        _colliderOutline = new ColliderOutline(Scene);
         Scene.Simulate = false; // edit first, press Play to run scripts
         InitScenes();
         ApplySnapSettings();
@@ -439,6 +441,12 @@ public sealed partial class MapEditor : IDisposable
         int offset = 0;
         foreach (var file in files)
         {
+            if (PackageImporter.IsPackageFile(file))
+            {
+                InstallPackage(file);
+                continue;
+            }
+
             if (AudioClip.IsAudioFile(file))
             {
                 ImportSound(file, at);
@@ -447,7 +455,7 @@ public sealed partial class MapEditor : IDisposable
 
             if (!ModelImporter.IsModelFile(file))
             {
-                Say($"'{Path.GetFileName(file)}' is not a model or sound file (fbx, gltf, glb, obj, dae... wav, ogg, mp3).", error: true);
+                Say($"'{Path.GetFileName(file)}' is not a model, sound or package file (fbx, gltf, glb, obj, dae... wav, ogg, mp3, SolcitePackage_*.zip).", error: true);
                 continue;
             }
 
@@ -456,6 +464,27 @@ public sealed partial class MapEditor : IDisposable
             if (obj != null) Selected = obj;
             offset++;
         }
+    }
+
+    /// <summary>Installs a dropped SolcitePackage_*.zip into the project, then recompiles the scripts and reloads the shaders it brought.</summary>
+    private void InstallPackage(string file)
+    {
+        if (Paths == null)
+        {
+            Say("No project is open: open or create a project before importing a package.", error: true);
+            return;
+        }
+
+        var result = PackageImporter.Install(file, Paths);
+        if (!result.Success)
+        {
+            Say(result.Message, error: true);
+            return;
+        }
+
+        if (result.ShadersChanged) _window.Renderer.Custom.AddDirectory(Paths.CustomShaders, first: true);
+        if (result.ScriptsChanged) CompileScripts(announceSuccess: false);
+        Say(result.Message);
     }
 
     /// <summary>Copies a dropped sound file into the project's Sounds folder and places a <see cref="Sound"/> for it in the scene.</summary>
@@ -508,6 +537,9 @@ public sealed partial class MapEditor : IDisposable
             _waterOutline.Position = water.Position + new Vector3(0f, 0.02f, 0f);
             _waterOutline.Scale = new Vector3(water.Width, 1f, water.Depth);
         }
+
+        // The selected object's collider, so you see what the physics sees
+        _colliderOutline.Show(Selected);
 
         // Gizmo (its handles only show for the move/rotate/scale tools, but the object can be dragged with any of them)
         var mode = ActiveGizmoMode;
@@ -722,6 +754,59 @@ public sealed partial class MapEditor : IDisposable
         Selected = obj;
         Say($"Added {obj.Name}.");
         return obj;
+    }
+
+    /// <summary>A primitive with a Rigidbody, a little above the point in front of the camera: press Play and it falls.</summary>
+    private void AddPhysicsBody(string primitive, CollisionMode collision, Vector3 position, float bounciness = 0f)
+    {
+        var item = Primitives.First(p => p.Name == primitive);
+        var obj = Spawn(item, position + new Vector3(0f, 1.5f, 0f));
+        if (obj == null) return;
+        obj.Collision = collision;
+        var body = obj.AddScript<Scripting.Rigidbody>();
+        body.Bounciness = bounciness;
+        Say($"Added {obj.Name} with a Rigidbody: press Play and it falls. Tune Mass, Friction and Bounciness in the Inspector.");
+    }
+
+    /// <summary>
+    /// A pyramid of 15 crates with a heavy ball hanging above it, all with a Rigidbody: press Play and the ball comes down.
+    /// Sits on the ground in front of the camera.
+    /// </summary>
+    private void AddCratePyramid()
+    {
+        var ground = GroundPointInFront(12f);
+        var group = new List<GameObject>();
+        var palette = new[] { new Color4(0.85f, 0.55f, 0.25f, 1f), new Color4(0.75f, 0.45f, 0.2f, 1f) };
+        int n = 0;
+        for (int row = 0; row < 5; row++)
+        {
+            int count = 5 - row;
+            for (int i = 0; i < count; i++)
+            {
+                var position = ground + new Vector3((i - (count - 1) * 0.5f) * 1.03f, 0.5f + row * 1.01f, 0f);
+                var crate = new GameObject(Utils.Primitives.Cube(1f), position)
+                {
+                    Name = ModelImporter.UniqueName(Scene, "Crate"),
+                    Collision = CollisionMode.Box,
+                    Color = palette[(row + i) % 2],
+                };
+                crate.AddScript(new Scripting.Rigidbody { Friction = 0.7f });
+                Scene.Add(crate);
+                group.Add(crate);
+                n++;
+            }
+        }
+
+        var ball = new GameObject(Utils.Primitives.Sphere(0.6f, 32), ground + new Vector3(0.2f, 12f, 0f))
+        {
+            Name = ModelImporter.UniqueName(Scene, "Wrecking ball"),
+            Collision = CollisionMode.Sphere,
+            Color = new Color4(0.25f, 0.28f, 0.34f, 1f),
+        };
+        ball.AddScript(new Scripting.Rigidbody { Mass = 25f, Bounciness = 0.15f });
+        Scene.Add(ball);
+        Selected = ball;
+        Say($"Added a pyramid of {n} crates and a heavy ball above it: press Play.");
     }
 
     private void AddPointLight()

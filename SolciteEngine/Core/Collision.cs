@@ -70,7 +70,7 @@ internal static class Collision
             return true;
         }
 
-        var bvh = obj.Collision == CollisionMode.Box ? obj.Model.GetBoxBvh() : obj.Model.GetMeshBvh();
+        var bvh = obj.Collision is CollisionMode.Box or CollisionMode.Capsule ? obj.Model.GetBoxBvh() : obj.Model.GetMeshBvh();
         if (bvh.TriangleCount == 0) return false;
 
         var world = obj.Transform.WorldMatrix;

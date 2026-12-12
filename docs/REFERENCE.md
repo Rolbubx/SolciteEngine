@@ -25,7 +25,8 @@ SolciteEngine/
                         grass, collisions, post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
                         FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect
-  Scripting/            Script (base class), Game (the API for scripts), ScriptCompiler (Roslyn, editor only)
+  Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
+  Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
   Editor/               the map editor, project launcher and loader, exporter (Compile), importers, gizmos
   Gui/                  the immediate-mode UI toolkit (SkiaSharp)
@@ -170,8 +171,9 @@ Not saved in the map: C# lambdas set in code (`OnUpdate`, `OnKeyDown`...). Each 
   skeleton and clips (see *Skeletal animation* below).
 - Supported: glTF/GLB (embedded and external textures), OBJ + MTL and FBX, all through Assimp.
 
-Every object is solid by default. `obj.Collision` is `None`, `Box`, `Sphere` or `Mesh` (exact triangles, accelerated by a
-BVH that is built when a model is imported).
+Every object is solid by default. `obj.Collision` is `None`, `Box`, `Sphere`, `Capsule` or `Mesh` (exact triangles, accelerated by a
+BVH that is built when a model is imported). `MoveAndSlide` (below) is for characters you steer yourself; for things that
+fall, tumble and get pushed, use the **rigid-body physics** that follows it.
 
 ```csharp
 // A player: gravity + sliding along walls and over terrain and imported models.
@@ -269,6 +271,95 @@ included (`Spin`, `PlayerController`, `GameCamera`). In the editor scripts are c
 (`Microsoft.CodeAnalysis.CSharp`; only the editor uses it) when you press Compile or save a script file, and the new version replaces the old one on every object, keeping its settings. The game build compiles the
 same files normally. Scripts only run while the editor is playing (always in the game). A script that throws is
 disabled and the error is logged.
+
+## Rigid-body physics (BepuPhysics)
+
+Add a **`Rigidbody`** to an object (Inspector > *Add script*, or **Create > Physics** for a ready crate, ball or capsule, or
+*Crate pyramid + ball*) and press Play: it falls, collides with everything solid, tumbles, stacks, slides, bounces and can be
+pushed from scripts. Everything solid **without** a Rigidbody (the ground, walls, imported models, the terrain) is the static
+world it collides with. It runs on [BepuPhysics v2](https://github.com/bepu/bepuphysics2) (pure C#, so nothing native to ship;
+it works in the Native AOT game build).
+
+```csharp
+// A crate that jumps when you press Space
+public class Jumper : Script
+{
+    public override void OnUpdate(float dt)
+    {
+        var body = Self.GetScript<Rigidbody>();
+        if (Game.WasKeyPressed(Keys.Space)) body.AddForce(Vector3.UnitY * 6f, ForceMode.VelocityChange);
+    }
+}
+```
+
+**The shape** comes from `obj.Collision`: `Box` (the model's bounding box), `Sphere` (radius = the largest half-size),
+`Capsule` (upright along Y: characters, barrels) or `Mesh`. A *moving* body with `Mesh` becomes the **convex hull** of the
+model (a mesh cannot be simulated exactly); a *static* object with `Mesh` keeps its exact triangles. Triangle meshes are
+one-sided, so use closed models (or a thin `Box`) for walls. The editor outlines the selected object's collider in green
+(Rigidbody) or blue (static).
+
+**Rigidbody settings** (all in the Inspector, saved with the map and prefabs):
+
+| Setting | Meaning |
+|---|---|
+| `Mass` | kilograms: heavier bodies are harder to push and push lighter ones |
+| `Drag`, `AngularDrag` | air resistance on speed and spin |
+| `Friction` | grip, 0 = ice, 1 = rubber (the two surfaces are averaged) |
+| `Bounciness` | speed that comes back after a hit, 0 = dead stop, 1 = perfect ball (the higher of the two surfaces) |
+| `UseGravity` | false for balloons and ships; the scene's gravity is `scene.Gravity` (default 9.81 down) |
+| `IsKinematic` | you move it (its Transform); it pushes bodies aside and carries them, nothing pushes it: lifts, platforms, a player moved with `MoveAndSlide` |
+| `IsTrigger` | a zone: nothing bumps into it, but it reports who enters and leaves |
+| `LockRotation` | keeps it upright |
+| `FastMoving` | continuous collision detection, for bullets that would otherwise tunnel through walls |
+
+**From scripts**
+
+```csharp
+var body = Self.GetScript<Rigidbody>();
+body.Velocity = new Vector3(0, 5, 0);                 // m/s, world space (also AngularVelocity in rad/s)
+body.AddForce(force);                                 // ForceMode.Force (default), Impulse, Acceleration or VelocityChange
+body.AddForceAtPosition(force, worldPoint);           // off-centre pushes make it spin too
+body.AddTorque(Vector3.UnitY * 3f, ForceMode.Impulse);
+bool resting = body.IsSleeping;                       // bodies at rest fall asleep and wake up when hit
+```
+
+Setting `obj.Position` / `obj.Rotation` **teleports** the body. Scripts get these callbacks (both objects hear about a contact):
+
+```csharp
+public override void OnFixedUpdate(float fixedDt) { }               // before every physics step, 60 times a second: push bodies here
+public override void OnCollisionEnter(GameObject other, Vector3 normal) { }
+public override void OnCollisionExit(GameObject other) { }
+public override void OnTriggerEnter(GameObject other) { }           // on the object whose Rigidbody has IsTrigger
+public override void OnTriggerExit(GameObject other) { }
+```
+
+The simulation runs at a fixed 60 Hz whatever the frame rate, and what is drawn is **interpolated** between steps, so
+movement stays smooth on a 144 Hz screen. Triggers sense other Rigidbodies (dynamic or kinematic), never the static ground.
+
+**Queries** go through the physics world (they see bodies and every solid object; triggers are skipped; `ignore` leaves out one
+object, usually the shooter):
+
+```csharp
+var hit = Game.PhysicsRaycast(origin, direction, maxDistance: 50f, ignore: Self);   // PhysicsHit?: Object, Point, Normal, Distance
+var fat = Game.PhysicsSphereCast(origin, 0.3f, direction, 50f);                      // a sphere swept along the ray
+var near = Game.PhysicsOverlapSphere(center, 2f);                                    // exact shapes, unlike OverlapSphere
+```
+
+**Joints** connect the object's Rigidbody to the Rigidbody of another object (`Target` = its name) or, with an empty `Target`,
+to the world. Put the joint on the object that moves and place both objects as you want them: the joint is made already
+satisfied when the game starts. `Anchor` is the joint point in the object's own space (a door's hinge is at its edge).
+
+| Joint | What it does |
+|---|---|
+| `HingeJoint` | turns around `Axis` only (doors, wheels). `UseLimits` + `MinAngle`/`MaxAngle` stop it (soft stops: a very hard hit goes a few degrees past); `UseMotor` + `MotorSpeed` (deg/s) + `MotorForce` turn it by itself |
+| `BallJoint` | ball-and-socket: free to turn, cannot come off the anchor (ropes, chains, wrecking balls) |
+| `FixedJoint` | glues the two together (or the object to the world), keeping their placement from the start |
+| `SpringJoint` | a spring: `RestLength` (negative = how far apart they start), `Frequency` (stiffness) and `Damping` |
+
+Scripts can have `string` settings (that is how a joint names its `Target`); they show as text fields in the Inspector.
+
+`Scene.Physics` is the simulation itself (`BodyCount`, `StaticCount`) and exists only while a Rigidbody (or a physics query)
+needs it. The MCP `attach_component` tool also attaches `Rigidbody` and the joints.
 
 ## Game saves (`SolciteEngine.Player.Data`)
 
@@ -429,6 +520,34 @@ sky
 In **Environment**, the **Sun** can be switched off (light and disc), keep its light but hide the disc, or be removed and
 added again; the **Physical sky** can be switched off, which draws the Top / Horizon / Bottom gradient instead (with the
 sun's disc) and leaves the ambient light to you.
+
+## Packages (`SolcitePackage_<name>.zip`)
+
+A package bundles scripts, shaders and assets so they can be shared between projects. It is a zip file named
+`SolcitePackage_<name>.zip` (or `.solcitepackage`). **Drop it onto the editor window** and its files go to the project's usual
+folders; the scripts are recompiled and the shaders reloaded straight away.
+
+```
+SolcitePackage_Fx.zip
+  package.json          optional: { "version": "1.0", "description": "..." }
+  Scripts/              *.cs                       -> assets/Scripts
+  Shaders/              *.shader                   -> assets/Shaders/Custom
+  Models/ Textures/ Sounds/ Prefabs/ Skybox/       -> the same folders in assets/ (sub-folders are kept)
+```
+
+- Every install is listed in `packages/<name>.json` at the project root. Installing the same package again **updates** its own files.
+- A file that already exists in the project (or comes from another package) is **never overwritten**; the editor says which were kept.
+- Only known file types are installed (no `.dll` or `.exe`), and nothing can be written outside the project's `assets/` folder.
+- A package's scripts are C# code that runs in your game: only import packages you trust.
+
+### Bundled package: Particles
+
+`packages-src/SolcitePackage_Particles.zip` (sources in `packages-src/Particles/`, rebuilt with `packages-src/build.sh`) adds
+the **ParticleEmitter** script and the **Particle** (glowing dot) and **ParticleSmoke** (ragged puff) shaders. Attach
+`ParticleEmitter` to any object and pick a preset (Fire, Smoke, Sparks, Explosion, Magic), or tune the rate, lifetime, speed,
+cone `Spread`, `Gravity`, `Drag`, sizes, colours and opacity in the Inspector. From code: `emitter.Burst(30)` throws particles
+now, and `ParticleEmitter.Explode(scene, position)` plays a one-shot explosion that cleans itself up. Particles are pooled
+quads that face the camera, blended through the object opacity.
 
 ## Prefabs
 

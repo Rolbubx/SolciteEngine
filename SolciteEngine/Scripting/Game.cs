@@ -291,6 +291,22 @@ public sealed class Game
     /// <summary>Solid objects near a point (bounding boxes only, so cheap enough to call every frame).</summary>
     public List<GameObject> OverlapSphere(Vector3 center, float radius) => Scene.OverlapSphere(center, radius);
 
+    /// <summary>
+    /// Casts a ray through the physics world (what <see cref="Rigidbody"/> bodies and every solid object collide with):
+    /// the closest hit with its surface normal, or null. <paramref name="ignore"/> skips one object, usually the shooter.
+    /// Triggers are never hit.
+    /// </summary>
+    public Core.Physics.PhysicsHit? PhysicsRaycast(Vector3 origin, Vector3 direction, float maxDistance = 1000f, GameObject? ignore = null) =>
+        Scene.PhysicsRaycast(origin, direction, maxDistance, out var hit, ignore) ? hit : null;
+
+    /// <summary>Sweeps a sphere of <paramref name="radius"/> along <paramref name="direction"/> through the physics world; null if it travels <paramref name="maxDistance"/> freely.</summary>
+    public Core.Physics.PhysicsHit? PhysicsSphereCast(Vector3 origin, float radius, Vector3 direction, float maxDistance = 1000f, GameObject? ignore = null) =>
+        Scene.PhysicsSphereCast(origin, radius, direction, maxDistance, out var hit, ignore) ? hit : null;
+
+    /// <summary>Every solid object that a sphere overlaps, tested against the real collider shapes (see <see cref="OverlapSphere"/> for the cheap bounding-box version).</summary>
+    public List<GameObject> PhysicsOverlapSphere(Vector3 center, float radius, GameObject? ignore = null) =>
+        Scene.PhysicsOverlapSphere(center, radius, ignore);
+
     /// <summary>Creates a primitive ("cube", "sphere", "cylinder", "cone", "capsule", "torus") and adds it to the scene.</summary>
     public GameObject Spawn(string primitive, Vector3 position, Color4? color = null)
     {
