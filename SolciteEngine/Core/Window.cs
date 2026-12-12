@@ -27,6 +27,9 @@ public sealed class Window : GameWindow
     /// <summary>Command line "--menu name": the editor opens that toolbar menu (projects, vcs, settings) on its first frame.</summary>
     public string? StartMenu { get; set; }
 
+    /// <summary>Command line "--collab-host port [code]" or "--collab-join host:port code": the editor starts (or joins) a collaboration session at once.</summary>
+    public string? CollabCommand { get; set; }
+
     /// <summary>The editor serves its MCP tools on this port (0 = not at all). Set by <c>--mcp</c>.</summary>
     public int McpPort { get; set; }
 
@@ -212,6 +215,7 @@ public sealed class Window : GameWindow
         {
             Editor = new MapEditor(this, Project);
             if (McpPort > 0) Editor.StartMcp(McpPort);
+            if (CollabCommand != null) Editor.StartCollabFromCommandLine(CollabCommand);
         }
 #endif
     }
@@ -331,6 +335,7 @@ public sealed class Window : GameWindow
             if (_launcher.Chosen != null)
             {
                 Project = _launcher.Chosen;
+                if (_launcher.JoinCommand != null) CollabCommand = _launcher.JoinCommand;
                 _launcher = null;
                 StartSession();
             }

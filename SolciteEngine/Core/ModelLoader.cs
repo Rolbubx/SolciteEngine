@@ -55,13 +55,29 @@ internal static unsafe class ModelLoader
             PostProcessSteps.GenerateUVCoords |
             PostProcessSteps.SortByPrimitiveType |
             PostProcessSteps.ImproveCacheLocality |
+            PostProcessSteps.LimitBoneWeights;   // at most four bones per vertex (what the skinning shader reads)
+
+        // Static models are flattened below; animated ones keep their node tree and bones.
+        const PostProcessSteps flatten =
             PostProcessSteps.RemoveRedundantMaterials |   // identical materials become one...
             PostProcessSteps.OptimizeMeshes |             // ...so meshes sharing a material merge: fewer draw calls
-            PostProcessSteps.PreTransformVertices; // flattens the node tree into world-space meshes
+            PostProcessSteps.PreTransformVertices;        // flattens the node tree into world-space meshes
 
         AiScene* scene = assimp.ImportFile(path, (uint)steps);
         if (scene == null || scene->MRootNode == null || (scene->MFlags & (uint)SceneFlags.Incomplete) != 0)
-            throw new InvalidOperationException($"Assimp failed to import '{path}': {assimp.GetErrorStringS()}");
+        {
+            string error = assimp.GetErrorStringS();
+            if (scene != null) assimp.ReleaseImport(scene);
+            throw new InvalidOperationException($"Assimp failed to import '{path}': {error}");
+        }
+
+        bool animated = scene->MNumAnimations > 0;
+        if (!animated)
+        {
+            scene = assimp.ApplyPostProcessing(scene, (uint)flatten);
+            if (scene == null)
+                throw new InvalidOperationException($"Assimp failed to import '{path}': {assimp.GetErrorStringS()}");
+        }
 
         try
         {
@@ -87,8 +103,9 @@ internal static unsafe class ModelLoader
             }
             var decoding = DecodeTexturesAsync(context);
 
+            var rig = animated ? BuildRig(scene) : null;
             var meshes = new List<(uint index, Mesh mesh)>();
-            foreach (uint i in used) meshes.Add((i, BuildMesh(scene->MMeshes[i])));
+            foreach (uint i in used) meshes.Add((i, BuildMesh(scene->MMeshes[i], rig, i)));
 
             decoding.Wait();
             long decodedMs = watch.ElapsedMilliseconds;
@@ -111,8 +128,14 @@ internal static unsafe class ModelLoader
                 SourcePath = Path.GetFullPath(path),
             };
             model.SourceFiles = context.Files.ToList();
+            if (rig != null && rig.Bones.Count > 0)
+            {
+                model.Skeleton = rig.ToSkeleton();
+                model.Clips = BuildClips(scene, rig);
+            }
             int textureCount = context.Textures.Values.Count(t => t != null);
             Log.Info($"'{Path.GetFileName(path)}': {parts.Count} part(s), {parts.Sum(p => p.Mesh.Indices.Length / 3)} triangles, " +
+                     (model.Clips.Count > 0 ? $"{model.Clips.Count} animation(s), " : "") +
                      $"{textureCount} texture(s) in {watch.ElapsedMilliseconds} ms (Assimp {importMs} ms" +
                      (textureCount > 0 ? $", textures decoded {decodedMs - importMs} ms, GPU upload {uploadMs} ms)." : ")."));
             return model;
@@ -125,7 +148,7 @@ internal static unsafe class ModelLoader
 
     // ---- meshes ----------------------------------------------------------------------------------
 
-    private static Mesh BuildMesh(AiMesh* m)
+    private static Mesh BuildMesh(AiMesh* m, Rig? rig, uint meshIndex)
     {
         var vertices = new Vertex[m->MNumVertices];
         bool hasNormals = m->MNormals != null;
@@ -173,7 +196,223 @@ internal static unsafe class ModelLoader
         var indexArray = indices.ToArray();
 
         if (!hasNormals) Mesh.GenerateNormals(vertices, indexArray);
-        return new Mesh(vertices, indexArray, OpenTK.Graphics.OpenGL4.PrimitiveType.Triangles, generateTangents: !hasTangents);
+
+        SkinVertex[]? skin = rig != null ? BuildSkin(m, rig, meshIndex, vertices) : null;
+        return new Mesh(vertices, indexArray, OpenTK.Graphics.OpenGL4.PrimitiveType.Triangles,
+            generateTangents: !hasTangents, skin: skin);
+    }
+
+    // ---- skeleton and animations -----------------------------------------------------------------
+
+    /// <summary>The node tree and bones collected while importing an animated model.</summary>
+    private sealed class Rig
+    {
+        public readonly List<string> Names = new();
+        public readonly List<int> Parents = new();
+        public readonly List<Matrix4> Local = new();
+        public readonly List<Matrix4> Global = new();
+        public readonly Dictionary<string, int> NodeByName = new();
+        public readonly Dictionary<uint, int> NodeOfMesh = new();   // the first node that uses a mesh
+        public readonly HashSet<int> Animated = new();               // nodes under (or on) an animated node
+        public readonly List<int> Bones = new();                     // node of each bone
+        public readonly List<Matrix4> Offsets = new();
+        public readonly Dictionary<int, int> BoneOfNode = new();
+
+        public int BoneFor(int node, Matrix4 offset)
+        {
+            if (BoneOfNode.TryGetValue(node, out int bone)) return bone;
+            bone = Bones.Count;
+            BoneOfNode[node] = bone;
+            Bones.Add(node);
+            Offsets.Add(offset);
+            return bone;
+        }
+
+        public Skeleton ToSkeleton()
+        {
+            var position = new Vector3[Names.Count];
+            var rotation = new Quaternion[Names.Count];
+            var scale = new Vector3[Names.Count];
+            for (int i = 0; i < Names.Count; i++)
+            {
+                var m = Local[i];
+                position[i] = m.ExtractTranslation();
+                scale[i] = m.ExtractScale();
+                rotation[i] = m.ExtractRotation();
+            }
+            return new Skeleton
+            {
+                NodeNames = Names.ToArray(), Parents = Parents.ToArray(),
+                BindPosition = position, BindRotation = rotation, BindScale = scale,
+                BoneNodes = Bones.ToArray(), BoneOffsets = Offsets.ToArray(),
+            };
+        }
+    }
+
+    /// <summary>Assimp matrices are row-major with column vectors; OpenTK's are the transpose.</summary>
+    private static Matrix4 ToMatrix(System.Numerics.Matrix4x4 m) => new(
+        m.M11, m.M21, m.M31, m.M41,
+        m.M12, m.M22, m.M32, m.M42,
+        m.M13, m.M23, m.M33, m.M43,
+        m.M14, m.M24, m.M34, m.M44);
+
+    private static Rig BuildRig(AiScene* scene)
+    {
+        var rig = new Rig();
+
+        var channelNodes = new HashSet<string>();
+        for (uint a = 0; a < scene->MNumAnimations; a++)
+        {
+            var animation = scene->MAnimations[a];
+            for (uint c = 0; c < animation->MNumChannels; c++)
+                channelNodes.Add(animation->MChannels[c]->MNodeName.AsString);
+        }
+
+        void Visit(Node* node, int parent, bool animatedAbove)
+        {
+            int index = rig.Names.Count;
+            string name = node->MName.AsString;
+            var local = ToMatrix(node->MTransformation);
+            rig.Names.Add(name);
+            rig.Parents.Add(parent);
+            rig.Local.Add(local);
+            rig.Global.Add(parent < 0 ? local : local * rig.Global[parent]);
+            rig.NodeByName.TryAdd(name, index);
+            bool animated = animatedAbove || channelNodes.Contains(name);
+            if (animated) rig.Animated.Add(index);
+            for (uint i = 0; i < node->MNumMeshes; i++) rig.NodeOfMesh.TryAdd(node->MMeshes[i], index);
+            for (uint i = 0; i < node->MNumChildren; i++) Visit(node->MChildren[i], index, animated);
+        }
+        Visit(scene->MRootNode, -1, false);
+        return rig;
+    }
+
+    /// <summary>
+    /// Bone weights of a mesh (the strongest four per vertex). A mesh without bones is either baked at its node's
+    /// bind transform (nothing above it moves) or follows its node as a single rigid bone.
+    /// </summary>
+    private static SkinVertex[]? BuildSkin(AiMesh* m, Rig rig, uint meshIndex, Vertex[] vertices)
+    {
+        rig.NodeOfMesh.TryGetValue(meshIndex, out int ownerNode);
+
+        if (m->MNumBones == 0)
+        {
+            if (!rig.Animated.Contains(ownerNode))
+            {
+                Bake(vertices, rig.Global[ownerNode]);
+                return null;
+            }
+            int bone = rig.BoneFor(ownerNode, Matrix4.Identity);
+            var rigid = new SkinVertex[vertices.Length];
+            for (int v = 0; v < rigid.Length; v++)
+            {
+                rigid[v].BoneIds = new Vector4(bone, 0, 0, 0);
+                rigid[v].Weights = new Vector4(1, 0, 0, 0);
+            }
+            return rigid;
+        }
+
+        var influences = new List<(int bone, float weight)>?[vertices.Length];
+        for (uint b = 0; b < m->MNumBones; b++)
+        {
+            var aiBone = m->MBones[b];
+            if (!rig.NodeByName.TryGetValue(aiBone->MName.AsString, out int node)) continue;
+            int bone = rig.BoneFor(node, ToMatrix(aiBone->MOffsetMatrix));
+            for (uint w = 0; w < aiBone->MNumWeights; w++)
+            {
+                var weight = aiBone->MWeights[w];
+                if (weight.MWeight <= 0f || weight.MVertexId >= influences.Length) continue;
+                (influences[weight.MVertexId] ??= new()).Add((bone, weight.MWeight));
+            }
+        }
+
+        var skin = new SkinVertex[vertices.Length];
+        for (int v = 0; v < skin.Length; v++)
+        {
+            var list = influences[v];
+            if (list == null) continue;   // no bone: the shader leaves the vertex where it is
+            var top = list.OrderByDescending(i => i.weight).Take(4).ToArray();
+            float total = top.Sum(i => i.weight);
+            var ids = new float[4];
+            var weights = new float[4];
+            for (int k = 0; k < top.Length; k++)
+            {
+                ids[k] = top[k].bone;
+                weights[k] = top[k].weight / total;
+            }
+            skin[v].BoneIds = new Vector4(ids[0], ids[1], ids[2], ids[3]);
+            skin[v].Weights = new Vector4(weights[0], weights[1], weights[2], weights[3]);
+        }
+        return skin;
+    }
+
+    /// <summary>Applies a matrix to positions, normals and tangents (the static parts of an animated model).</summary>
+    private static void Bake(Vertex[] vertices, Matrix4 matrix)
+    {
+        if (matrix == Matrix4.Identity) return;
+        var normalMatrix = new Matrix3(matrix);
+        if (Math.Abs(matrix.Determinant) > 1e-12f) normalMatrix = new Matrix3(Matrix4.Transpose(Matrix4.Invert(matrix)));
+        for (int v = 0; v < vertices.Length; v++)
+        {
+            vertices[v].Position = Vector3.TransformPosition(vertices[v].Position, matrix);
+            vertices[v].Normal = SafeNormalize(normalMatrix * vertices[v].Normal);
+            vertices[v].Tangent = SafeNormalize(new Matrix3(matrix) * vertices[v].Tangent);
+        }
+    }
+
+    private static Vector3 SafeNormalize(Vector3 v) => v.LengthSquared > 1e-12f ? Vector3.Normalize(v) : Vector3.UnitY;
+
+    private static IReadOnlyList<AnimationClip> BuildClips(AiScene* scene, Rig rig)
+    {
+        var clips = new List<AnimationClip>();
+        for (uint a = 0; a < scene->MNumAnimations; a++)
+        {
+            var animation = scene->MAnimations[a];
+            double ticks = animation->MTicksPerSecond > 0 ? animation->MTicksPerSecond : 25.0;   // Assimp's own default
+            string name = animation->MName.AsString;
+            if (string.IsNullOrWhiteSpace(name)) name = $"Animation{a}";
+
+            var tracks = new List<NodeTrack>();
+            for (uint c = 0; c < animation->MNumChannels; c++)
+            {
+                var channel = animation->MChannels[c];
+                if (!rig.NodeByName.TryGetValue(channel->MNodeName.AsString, out int node)) continue;
+
+                var positionTimes = new float[channel->MNumPositionKeys];
+                var positions = new Vector3[positionTimes.Length];
+                for (int k = 0; k < positions.Length; k++)
+                {
+                    var key = channel->MPositionKeys[k];
+                    positionTimes[k] = (float)(key.MTime / ticks);
+                    positions[k] = new Vector3(key.MValue.X, key.MValue.Y, key.MValue.Z);
+                }
+                var rotationTimes = new float[channel->MNumRotationKeys];
+                var rotations = new Quaternion[rotationTimes.Length];
+                for (int k = 0; k < rotations.Length; k++)
+                {
+                    var key = channel->MRotationKeys[k];
+                    rotationTimes[k] = (float)(key.MTime / ticks);
+                    rotations[k] = new Quaternion(key.MValue.X, key.MValue.Y, key.MValue.Z, key.MValue.W);
+                }
+                var scaleTimes = new float[channel->MNumScalingKeys];
+                var scales = new Vector3[scaleTimes.Length];
+                for (int k = 0; k < scales.Length; k++)
+                {
+                    var key = channel->MScalingKeys[k];
+                    scaleTimes[k] = (float)(key.MTime / ticks);
+                    scales[k] = new Vector3(key.MValue.X, key.MValue.Y, key.MValue.Z);
+                }
+                tracks.Add(new NodeTrack
+                {
+                    Node = node,
+                    PositionTimes = positionTimes, Positions = positions,
+                    RotationTimes = rotationTimes, Rotations = rotations,
+                    ScaleTimes = scaleTimes, Scales = scales,
+                });
+            }
+            clips.Add(new AnimationClip { Name = name, Duration = (float)(animation->MDuration / ticks), Tracks = tracks.ToArray() });
+        }
+        return clips;
     }
 
     // ---- materials -------------------------------------------------------------------------------

@@ -18,6 +18,12 @@ public sealed class Model : IDisposable
     public IReadOnlyList<ModelPart> Parts => _parts;
     public Aabb Bounds { get; private set; }
 
+    /// <summary>The bones of an animated model (null for static ones).</summary>
+    public Skeleton? Skeleton { get; internal set; }
+
+    /// <summary>The animations the model file came with.</summary>
+    public IReadOnlyList<AnimationClip> Clips { get; internal set; } = Array.Empty<AnimationClip>();
+
     /// <summary>Absolute path of the file this model was imported from (null for procedural models).</summary>
     public string? SourcePath { get; internal set; }
 

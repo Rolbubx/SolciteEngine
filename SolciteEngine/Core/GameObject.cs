@@ -58,6 +58,11 @@ public sealed class GameObject
     public IReadOnlyList<GameObject> Children => _children;
     public Model Model => _model;
 
+    private Animator? _animator;
+
+    /// <summary>Plays the animations of the model (null if the model has none): <c>Self.Animator?.Play("Run")</c>.</summary>
+    public Animator? Animator => _animator ??= _model.Skeleton != null && _model.Clips.Count > 0 ? new Animator(_model) : null;
+
     /// <summary>Behaviour hook: called every frame with the object and the frame time.</summary>
     public Action<GameObject, float>? OnUpdate { get; set; }
 
@@ -408,6 +413,7 @@ public sealed class GameObject
         if (!Enabled || IsDestroyed) return;
         if (Scene is { Simulate: false }) return; // the editor pauses the world while you edit it
 
+        _animator?.Update(deltaTime);
         OnUpdate?.Invoke(this, deltaTime);
         RunScripts(deltaTime);
 
@@ -518,6 +524,7 @@ public sealed class GameObject
         foreach (var part in _model.Parts)
         {
             ApplyMaterial(shader, part.Material);
+            shader.SetSkinning(part.Mesh.Skin != null ? Animator : null);
             part.Mesh.Draw();
         }
 
@@ -529,7 +536,11 @@ public sealed class GameObject
     {
         if (!Visible || !Enabled || IsDestroyed || !CastShadow) return;
         depthShader.SetMatrix4("uModel", Transform.WorldMatrix);
-        foreach (var part in _model.Parts) part.Mesh.Draw();
+        foreach (var part in _model.Parts)
+        {
+            depthShader.SetSkinning(part.Mesh.Skin != null ? Animator : null);
+            part.Mesh.Draw();
+        }
     }
 
     private void ApplyMaterial(Shader shader, Material part)

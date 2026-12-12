@@ -494,6 +494,7 @@ public sealed partial class MapEditor : IDisposable
     public void Update(float deltaTime)
     {
         _mcp?.Pump();
+        TickCollab(deltaTime);
 
         bool captured = _window.CursorState == CursorState.Grabbed;
         bool leftDown = _window.MouseState.IsButtonDown(MouseButton.Left);
@@ -911,6 +912,7 @@ public sealed partial class MapEditor : IDisposable
     public void Dispose()
     {
         Settings.Save(Paths);
+        EndCollab("Collaboration stopped: the editor is closing.");
         _mcp?.Dispose();
         Scripts.Dispose();
         // The open scene is disposed by the window, the others here. Gizmo, markers and ring are objects of the open scene.

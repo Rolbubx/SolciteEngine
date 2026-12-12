@@ -12,6 +12,7 @@ namespace SolciteEngine.Editor;
 public sealed partial class MapEditor
 {
     private const float ToolbarHeight = 52f;
+    private UiRect _projectsAnchor;   // the Projects button: the Join project popup opens from there too
     private const float SplitterThickness = 6f;
 
     private static readonly string[] LeftTabs = { "Hierarchy", "UI" };
@@ -93,6 +94,7 @@ public sealed partial class MapEditor
         g.Splitter("bottom", new UiRect(bottom.X, bottom.Y - SplitterThickness * 0.5f, bottom.Width, SplitterThickness), false, ref _bottomHeight, 120f, size.Y * 0.6f, -1f);
 
         DrawViewportOverlay();
+        DrawCollabOverlay();
         DrawUiSelection();
         HandlePaletteDrop();
     }
@@ -155,11 +157,25 @@ public sealed partial class MapEditor
         g.SameLine();
         if (g.IconButton(IconKind.Folder, "projects") || WantsMenu("projects")) g.TogglePopup("##projects", g.LastItemRect);
         g.Tooltip(Paths != null ? $"Project: {Paths.Name}" : "Projects");
+        _projectsAnchor = g.LastItemRect;
+        if (WantsMenu("join")) g.TogglePopup("##joinproject", _projectsAnchor);
         DrawProjectPopup();
+        DrawJoinPopup();
+
 
         g.SameLine();
         if (Vcs is { } vcs && (g.IconButton(IconKind.ArrowUp, "vcs") || WantsMenu("vcs"))) { vcs.Refresh(); g.TogglePopup("##vcs", g.LastItemRect); }
         if (Vcs != null) { g.Tooltip("Version control (git / GitHub)"); DrawVersionControlPopup(); }
+
+        g.SameLine();
+        if (g.IconButton(IconKind.Cloud, "collab", active: _net != null) || WantsMenu("collab")) g.TogglePopup("##collab", g.LastItemRect);
+        g.Tooltip(_net == null ? "Collaboration: edit the scene together, live" : $"Collaboration: {_collabPeers.Count + 1} editing");
+        DrawCollabPopup();
+
+        g.SameLine();
+        if (g.IconButton(IconKind.Code, "mcp", active: _mcp != null) || WantsMenu("mcp")) g.TogglePopup("##mcp", g.LastItemRect);
+        g.Tooltip(_mcp == null ? "MCP server: let an AI client drive the editor" : $"MCP server running on port {_mcp.Port}");
+        DrawMcpPopup();
 
         g.SameLine();
         if (g.IconButton(IconKind.Gear, "settings") || WantsMenu("settings")) g.TogglePopup("##settings", g.LastItemRect);
@@ -191,6 +207,14 @@ public sealed partial class MapEditor
                       "the map is saved only by Compile.", dim: true);
         g.Spacing(4f);
         if (g.Button("Switch project...", 0f, ButtonStyle.Primary)) SwitchProject();
+
+        g.SeparatorText("Collaborate");
+        g.TextWrapped("Join a project someone else is hosting, with their Project ID and passkey.", dim: true);
+        if (g.Button(_net != null || _finding != null ? "Join project... (in a session)" : "Join project..."))
+        {
+            g.CloseCurrentPopup();
+            g.TogglePopup("##joinproject", _projectsAnchor);
+        }
         g.EndPopup();
     }
 

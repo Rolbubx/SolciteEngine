@@ -7,10 +7,13 @@ namespace SolciteEngine.Core;
 /// <summary>GPU mesh (VAO/VBO/EBO). A CPU copy of the data is kept for picking.</summary>
 public sealed class Mesh : IDisposable
 {
-    private int _vao, _vbo, _ebo;
+    private int _vao, _vbo, _ebo, _skinVbo;
     private bool _disposed;
 
     public Vertex[] Vertices { get; }
+
+    /// <summary>Bone indices and weights per vertex for an animated model (null for ordinary meshes).</summary>
+    public SkinVertex[]? Skin { get; }
     public uint[] Indices { get; }
     public PrimitiveType PrimitiveType { get; }
     public Aabb Bounds { get; private set; }
@@ -19,9 +22,10 @@ public sealed class Mesh : IDisposable
     public string? Origin { get; set; }
 
     public Mesh(Vertex[] vertices, uint[] indices, PrimitiveType primitiveType = PrimitiveType.Triangles,
-        bool generateTangents = false)
+        bool generateTangents = false, SkinVertex[]? skin = null)
     {
         Vertices = vertices;
+        Skin = skin;
         Indices = indices;
         PrimitiveType = primitiveType;
 
@@ -96,6 +100,17 @@ public sealed class Mesh : IDisposable
         Attribute(2, 2, nameof(Vertex.UV), stride);
         Attribute(3, 3, nameof(Vertex.Tangent), stride);
         Attribute(4, 4, nameof(Vertex.Color), stride);
+
+        if (Skin != null)
+        {
+            _skinVbo = GL.GenBuffer();
+            GL.BindBuffer(BufferTarget.ArrayBuffer, _skinVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, Skin.Length * SkinVertex.SizeInBytes, Skin, BufferUsageHint.StaticDraw);
+            GL.EnableVertexAttribArray(6);
+            GL.VertexAttribPointer(6, 4, VertexAttribPointerType.Float, false, SkinVertex.SizeInBytes, 0);
+            GL.EnableVertexAttribArray(7);
+            GL.VertexAttribPointer(7, 4, VertexAttribPointerType.Float, false, SkinVertex.SizeInBytes, 16);
+        }
 
         GL.BindVertexArray(0);
     }
@@ -198,5 +213,6 @@ public sealed class Mesh : IDisposable
         GL.DeleteVertexArray(_vao);
         GL.DeleteBuffer(_vbo);
         GL.DeleteBuffer(_ebo);
+        if (_skinVbo != 0) GL.DeleteBuffer(_skinVbo);
     }
 }

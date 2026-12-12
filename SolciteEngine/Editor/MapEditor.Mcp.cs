@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SolciteEngine.Core;
+using SolciteEngine.Gui;
 using SolciteEngine.Scripting;
 using SolciteEngine.Utils;
 using OpenTK.Mathematics;
@@ -35,6 +36,50 @@ public sealed partial class MapEditor
             _mcp = null;
             Say($"MCP server could not start on port {port}: {e.Message}", error: true);
         }
+    }
+
+    /// <summary>Stops the MCP server (the toolbar's MCP button).</summary>
+    public void StopMcp()
+    {
+        if (_mcp == null) return;
+        int port = _mcp.Port;
+        _mcp.Dispose();
+        _mcp = null;
+        Say($"MCP server stopped (was on port {port}).");
+    }
+
+    private string _mcpPortText = McpServer.DefaultPort.ToString();
+
+    private void DrawMcpPopup()
+    {
+        var g = G;
+        if (!g.BeginPopup("##mcp", 400f)) return;
+        g.Heading("MCP server");
+        g.TextWrapped("Lets an AI client (Claude Code...) drive this editor: create and delete objects, run C# on the open scene, " +
+                      "write scripts and compile. It only listens on this computer.", dim: true);
+        g.Spacing(4f);
+
+        if (_mcp == null)
+        {
+            g.InputText("Port", ref _mcpPortText, McpServer.DefaultPort.ToString());
+            _mcpPortText = new string(_mcpPortText.Where(char.IsDigit).Take(5).ToArray());
+            bool valid = int.TryParse(_mcpPortText, out int port) && port is >= 1024 and <= 65535;
+            if (g.Button("Start MCP server", 0f, ButtonStyle.Primary) && valid) StartMcp(port);
+            if (!valid) g.TextWrapped("Enter a port between 1024 and 65535.", dim: true);
+        }
+        else
+        {
+            string url = $"http://127.0.0.1:{_mcp.Port}/mcp";
+            g.TextWrapped("Running on " + url);
+            g.Spacing(4f);
+            string command = $"claude mcp add --transport http solcite {url}";
+            g.TextWrapped("Connect Claude Code with:", dim: true);
+            g.TextWrapped(command);
+            if (g.Button("Copy command")) { _window.ClipboardString = command; Say("MCP command copied."); }
+            g.Spacing(4f);
+            if (g.Button("Stop MCP server", 0f, ButtonStyle.Danger)) StopMcp();
+        }
+        g.EndPopup();
     }
 
     private IEnumerable<McpTool> McpTools()

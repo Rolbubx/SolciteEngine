@@ -58,6 +58,7 @@ public sealed class Shader : IDisposable
             GL.DeleteProgram(Handle);
             Handle = program;
             _uniforms.Clear();
+            _skinned = false;
             Log.Info($"Shader '{Name}' reloaded.");
             return true;
         }
@@ -165,6 +166,25 @@ public sealed class Shader : IDisposable
 
     public void SetMatrix4(string name, Matrix4 m) =>
         GL.ProgramUniformMatrix4(Handle, Location(name), false, ref m);
+
+    /// <summary>True once <c>uSkinned</c> was last set on this program (so static draws skip the call).</summary>
+    private bool _skinned;
+
+    /// <summary>Turns skinning on (uploading the bone matrices) or off for the next draws.</summary>
+    internal void SetSkinning(Animator? animator)
+    {
+        if (animator == null)
+        {
+            if (_skinned) GL.ProgramUniform1(Handle, Location("uSkinned"), 0);
+            _skinned = false;
+            return;
+        }
+        GL.ProgramUniform1(Handle, Location("uSkinned"), 1);
+        _skinned = true;
+        var bones = animator.Bones;
+        if (bones.Length > 0)
+            GL.ProgramUniformMatrix4(Handle, Location("uBones"), bones.Length, false, ref bones[0].Row0.X);
+    }
 
     public void Dispose()
     {

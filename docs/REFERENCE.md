@@ -166,8 +166,8 @@ Not saved in the map: C# lambdas set in code (`OnUpdate`, `OnKeyDown`...). Each 
   artist's machine** (it falls back to searching for the file name near the model), or **embedded in the file**
   (`.glb`, many FBX). Diffuse/base-colour, normal (or bump) and specular maps are used, plus material colour and opacity.
   glTF metallic-roughness maps are not (the shading is Blinn-Phong).
-- The editor sizes an import: a model that looks like centimetres (larger than 40 units) is scaled by 0.01. Animations and
-  skeletons are not imported.
+- The editor sizes an import: a model that looks like centimetres (larger than 40 units) is scaled by 0.01. Animated models keep their
+  skeleton and clips (see *Skeletal animation* below).
 - Supported: glTF/GLB (embedded and external textures), OBJ + MTL and FBX, all through Assimp.
 
 Every object is solid by default. `obj.Collision` is `None`, `Box`, `Sphere` or `Mesh` (exact triangles, accelerated by a
@@ -181,6 +181,35 @@ scene.MoveAndSlide(position, delta, radius, ignore: self);          // the same 
 scene.OverlapSphere(center, radius);                                // which solid objects are near
 obj.OnCollision = (self, other, normal) => { ... };                 // and scripts get OnCollision(other, normal)
 ```
+
+## Skeletal animation
+
+A model with animations (FBX, glTF/GLB with a skeleton or animated nodes) imports its bones and clips; static models
+are unchanged. `Self.Animator` is null if the model has no animation, so use `?.`:
+
+```csharp
+public class Walker : Script
+{
+    public override void OnStart() => Self.Animator?.Play("Idle");
+
+    public override void OnUpdate(float dt)
+    {
+        bool moving = Game.IsKeyDown(Keys.W);
+        Self.Animator?.Play(moving ? "Run" : "Idle");   // cross-fades over 0.2 s; does nothing if already playing
+    }
+}
+```
+
+| Member | Effect |
+|---|---|
+| `Play(name, loop = true, fadeSeconds = 0.2f)` | Starts a clip (exact name, the part after `\|` of an FBX name like `Armature\|Walk`, or a substring); false if there is none |
+| `Stop()` | Back to the bind pose |
+| `Clips`, `Current`, `IsPlaying` | The clip names, the playing clip, whether it is still advancing (a non-looping clip holds its last frame) |
+| `Speed`, `Time`, `Duration` | Playback speed (0 pauses, negative plays backwards), position and length in seconds |
+
+Skinning runs on the GPU (up to 128 bones, 4 per vertex) in the lit and shadow shaders, so custom shaders and shadows
+work on animated objects. Limits: the culling box and the collisions use the bind pose, and a mesh used by several
+nodes follows the first one only. Animations run while the scene runs (not while you edit).
 
 ## Scripts
 
