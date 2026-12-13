@@ -101,7 +101,9 @@ public sealed class AssetShipper
         string file = UniqueName(category, name);
         try
         {
-            write(Path.Combine(_assetsRoot, category, file));
+            string full = Path.Combine(_assetsRoot, category, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            write(full);
             Copied++;
             return $"{GamePrefix}/{category}/{file}";
         }

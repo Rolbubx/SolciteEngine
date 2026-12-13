@@ -450,7 +450,7 @@ public sealed partial class MapEditor : IDisposable
         int offset = 0;
         foreach (var file in files)
         {
-            if (TryDropSplash(file)) continue;   // the Build window is open: an image is the splash picture
+            if (TryDropBuildImage(file)) continue;   // the Build window is open: an image is the splash picture
             if (PackageImporter.IsPackageFile(file))
             {
                 InstallPackage(file);

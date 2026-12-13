@@ -1,5 +1,6 @@
 using SolciteEngine.Editor;
 using SolciteEngine.Editor.Export;
+using SkiaSharp;
 using SolciteEngine.Scripting;
 using Xunit;
 
@@ -74,5 +75,34 @@ public class BuildSettingsTests
         Assert.True(splash.IsActive);
         splash.Mode = SplashMode.None;
         Assert.False(splash.IsActive);
+    }
+
+    [Theory]
+    [InlineData("", "GeneratedGame")]
+    [InlineData("   ", "GeneratedGame")]
+    [InlineData("My Game", "My Game")]
+    [InlineData("MyGame.exe", "MyGame")]
+    [InlineData("a/b\\c:d*", "abcd")]
+    [InlineData("..", "GeneratedGame")]
+    public void TheExecutableNameIsCleanedUp(string typed, string expected) =>
+        Assert.Equal(expected, new BuildSettings { ExeName = typed }.ExecutableName());
+
+    [Fact]
+    public void TheIconIsAnIcoHoldingEverySizeAsPng()
+    {
+        using var bitmap = new SKBitmap(100, 50);   // not square: it must be fitted, not stretched
+        bitmap.Erase(SKColors.OrangeRed);
+        using var image = SKImage.FromBitmap(bitmap);
+
+        var ico = IconWriter.Ico(image);
+        Assert.Equal(new byte[] { 0, 0, 1, 0 }, ico[..4]);
+        Assert.Equal(IconWriter.Sizes.Length, BitConverter.ToInt16(ico, 4));
+        int offset = BitConverter.ToInt32(ico, 6 + 12);   // first entry's image: a png
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, ico[offset..(offset + 4)]);
+
+        using var square = SKBitmap.Decode(IconWriter.SquarePng(image, 64));
+        Assert.Equal((64, 64), (square.Width, square.Height));
+        Assert.Equal(0, square.GetPixel(32, 2).Alpha);     // transparent border above the picture
+        Assert.Equal(255, square.GetPixel(32, 32).Alpha);
     }
 }

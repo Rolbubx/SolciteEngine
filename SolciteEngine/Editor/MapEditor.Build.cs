@@ -1,6 +1,7 @@
 using SkiaSharp;
 using SolciteEngine.Gui;
 using SolciteEngine.Scripting;
+using OpenTK.Mathematics;
 using SolciteEngine.Utils;
 
 namespace SolciteEngine.Editor;
@@ -18,8 +19,25 @@ public sealed partial class MapEditor
     private static readonly string[] SplashNames = { "SolciteEngine splash", "My picture (png / jpg)", "None" };
 
     private bool _buildOpen;
-    private SKImage? _splashPreview;
-    private string _splashPreviewPath = "";
+    private readonly BuildPreview _splashPreview = new(), _iconPreview = new();
+    private UiRect _splashBox, _iconBox;   // where the pictures are drawn: an image dropped there goes to that setting
+
+    /// <summary>A picture shown in the Build window, reloaded when its file changes.</summary>
+    private sealed class BuildPreview
+    {
+        private string _path = "";
+        public SKImage? Image { get; private set; }
+
+        public void Show(string? file)
+        {
+            if (file == _path || (file == null && _path.Length == 0)) return;
+            Image?.Dispose();
+            Image = null;
+            _path = file ?? "";
+            try { if (file != null) Image = SKImage.FromEncodedData(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Image = null; }
+        }
+    }
 
     /// <summary>The settings of the Build window, kept in the project's build.json.</summary>
     public BuildSettings Build { get; private set; } = new();
@@ -33,7 +51,7 @@ public sealed partial class MapEditor
         if (!_buildOpen) return;
         var g = G;
         var vp = _window.Viewport;
-        if (!g.Begin("Build", new UiRect(vp.X + 40f, vp.Y + 40f, 440f, 460f), WindowFlags.Title | WindowFlags.Movable | WindowFlags.AutoFit))
+        if (!g.Begin("Build", new UiRect(vp.X + 40f, vp.Y + 20f, 440f, 460f), WindowFlags.Title | WindowFlags.Movable | WindowFlags.AutoFit))
         {
             g.End();
             return;
@@ -50,6 +68,25 @@ public sealed partial class MapEditor
         }
         g.TextWrapped(CompilationHelp[(int)Build.Compilation], dim: true);
 
+        g.SeparatorText("Executable");
+        string exe = Build.ExeName;
+        if (g.InputText("Name", ref exe, BuildSettings.DefaultExeName))
+        {
+            Build.ExeName = exe;
+            changed = true;
+        }
+        g.TextWrapped($"The game is published as {Build.ExecutableName()}.exe (no extension on Linux).", dim: true);
+
+        string iconFile = Paths != null ? Build.ResolveIcon(Paths) ?? "" : "";
+        string icon = Build.Icon;
+        if (g.InputText("Icon", ref icon, "drop a .png / .jpg / .ico here"))
+        {
+            Build.Icon = icon;
+            changed = true;
+        }
+        DrawBuildPicture(_iconPreview, iconFile.Length > 0 ? iconFile : null, 72f, out _iconBox);
+        g.TextWrapped("The Windows exe's icon and the game window's icon. Drop a picture onto the frame above (square, 256 x 256 or more is best).", dim: true);
+
         g.SeparatorText("Splash screen");
         int splash = (int)Build.Splash;
         if (g.Combo("Splash screen", ref splash, SplashNames))
@@ -65,8 +102,8 @@ public sealed partial class MapEditor
                 Build.SplashImage = image;
                 changed = true;
             }
-            DrawSplashPreview();
-            g.TextWrapped("Drop a png or jpg onto the window to use it. It is copied into the project's Splash folder and shipped by Compile.", dim: true);
+            DrawBuildPicture(_splashPreview, Paths != null ? Build.ResolveSplashImage(Paths) : null, 120f, out _splashBox);
+            g.TextWrapped("Drop a png or jpg onto the frame above to use it. It is copied into the project's Splash folder and shipped by Compile.", dim: true);
         }
         else if (Build.Splash == SplashMode.None)
             g.TextWrapped("The game starts straight away. A script can also end the default splash early with Game.SplashScreen.IsActive = false.", dim: true);
@@ -83,52 +120,56 @@ public sealed partial class MapEditor
         if (changed) Build.Save(Paths);
     }
 
-    private void DrawSplashPreview()
+    private void DrawBuildPicture(BuildPreview preview, string? file, float height, out UiRect box)
     {
         var g = G;
-        string? file = Paths != null ? Build.ResolveSplashImage(Paths) : null;
-        if (file != _splashPreviewPath)
-        {
-            _splashPreview?.Dispose();
-            _splashPreview = null;
-            _splashPreviewPath = file ?? "";
-            try { if (file != null) _splashPreview = SKImage.FromEncodedData(file); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _splashPreview = null; }
-        }
-
-        var box = g.Reserve(0f, 120f);
-        if (_splashPreview == null)
+        preview.Show(file);
+        box = g.Reserve(0f, height);
+        var image = preview.Image;
+        if (image == null)
         {
             g.ImageRect(box, null, SKColors.White, 6f);
             return;
         }
-        float scale = MathF.Min(box.Width / _splashPreview.Width, box.Height / _splashPreview.Height);
-        float w = _splashPreview.Width * scale, h = _splashPreview.Height * scale;
-        g.ImageRect(new UiRect(box.CenterX - w * 0.5f, box.CenterY - h * 0.5f, w, h), _splashPreview, SKColors.White, 4f);
+        float scale = MathF.Min(box.Width / image.Width, box.Height / image.Height);
+        float w = image.Width * scale, h = image.Height * scale;
+        g.ImageRect(new UiRect(box.CenterX - w * 0.5f, box.CenterY - h * 0.5f, w, h), image, SKColors.White, 4f);
     }
 
-    /// <summary>An image dropped while the Build window is open becomes the game's splash picture (copied into the project).</summary>
-    private bool TryDropSplash(string file)
+    private static bool Inside(UiRect r, Vector2 p) => p.X >= r.X && p.X <= r.Right && p.Y >= r.Y && p.Y <= r.Bottom;
+
+    /// <summary>
+    /// An image dropped while the Build window is open: onto the icon's frame it becomes the icon, anywhere else it becomes
+    /// the splash picture. It is copied into the project (assets/Icon or assets/Splash).
+    /// </summary>
+    private bool TryDropBuildImage(string file)
     {
         if (!_buildOpen || Paths == null) return false;
         string extension = Path.GetExtension(file).ToLowerInvariant();
-        if (extension is not (".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp")) return false;
+        bool toIcon = Inside(_iconBox, _window.MousePosition);
+        if (!(extension is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" || (extension == ".ico" && toIcon))) return false;
 
+        string category = toIcon ? "Icon" : "Splash";
         try
         {
-            string folder = Path.Combine(Paths.Assets, "Splash");
+            string folder = Path.Combine(Paths.Assets, category);
             Directory.CreateDirectory(folder);
             string target = Path.Combine(folder, Path.GetFileName(file));
             if (!string.Equals(Path.GetFullPath(file), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
                 File.Copy(file, target, overwrite: true);
-            Build.Splash = SplashMode.Image;
-            Build.SplashImage = "Splash/" + Path.GetFileName(file);
+            string relative = category + "/" + Path.GetFileName(file);
+            if (toIcon) Build.Icon = relative;
+            else
+            {
+                Build.Splash = SplashMode.Image;
+                Build.SplashImage = relative;
+            }
             Build.Save(Paths);
-            Say($"Splash picture set to {Path.GetFileName(file)}. Compile to apply it.");
+            Say($"{(toIcon ? "Icon" : "Splash picture")} set to {Path.GetFileName(file)}. Compile to apply it.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Say($"Could not copy the splash picture: {e.Message}", error: true);
+            Say($"Could not copy the picture: {e.Message}", error: true);
         }
         return true;
     }

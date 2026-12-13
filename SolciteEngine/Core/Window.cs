@@ -142,6 +142,7 @@ public sealed class Window : GameWindow
         Log.Info($"OpenGL {GL.GetString(StringName.Version)} | {GL.GetString(StringName.Renderer)}");
 
         VSync = UncappedFps ? VSyncMode.Off : VSyncMode.On;
+        LoadWindowIcon();
 
         var fb = FramebufferSize;
         Renderer = new Renderer(Path.Combine(AppContext.BaseDirectory, "Shaders"), fb.X, fb.Y);
@@ -183,6 +184,34 @@ public sealed class Window : GameWindow
     private Stopwatch? _splash;
     private bool _splashFirstFrame;
     private SkiaSharp.SKImage? _splashImage;
+
+    /// <summary>The game's window icon (a png under Assets/Game), set by the generated game before <c>Run()</c>.</summary>
+    public string IconPath { get; set; } = "";
+
+    private void LoadWindowIcon()
+    {
+        if (IsEditor || IconPath.Length == 0) return;
+        try
+        {
+            string file = ModelCache.ResolvePath(IconPath);
+            if (!File.Exists(file)) return;
+            using var image = SkiaSharp.SKImage.FromEncodedData(file);
+            if (image == null) return;
+            var pixels = new byte[image.Width * image.Height * 4];
+            var info = new SkiaSharp.SKImageInfo(image.Width, image.Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul);
+            var pin = System.Runtime.InteropServices.GCHandle.Alloc(pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+            try
+            {
+                if (image.ReadPixels(info, pin.AddrOfPinnedObject(), image.Width * 4, 0, 0))
+                    Icon = new OpenTK.Windowing.Common.Input.WindowIcon(new OpenTK.Windowing.Common.Input.Image(image.Width, image.Height, pixels));
+            }
+            finally { pin.Free(); }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Window icon '{IconPath}' could not be read: {e.Message}");
+        }
+    }
 
     /// <summary>Reads the game's own splash picture; without a readable one the default splash is shown.</summary>
     private void LoadSplashImage()

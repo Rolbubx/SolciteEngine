@@ -85,13 +85,31 @@ public sealed class GameExporter
                 if (splashImage == null) warnings.Add($"Build window: the splash image '{build.SplashImage}' was not found, the default splash is used.");
             }
 
+            string? iconGame = null, iconFile = null;
+            if (build.Icon.Length > 0)
+            {
+                string? file = build.ResolveIcon(_paths);
+                try
+                {
+                    using var image = file != null ? SkiaSharp.SKImage.FromEncodedData(file) : null;
+                    if (image == null) throw new IOException("the file is missing or is not a picture");
+                    File.WriteAllBytes(Path.Combine(staging, "icon.ico"), IconWriter.Ico(image));
+                    iconFile = "icon.ico";
+                    iconGame = assets.WriteData("Icon", "icon.png", path => File.WriteAllBytes(path, IconWriter.SquarePng(image, 256)));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    warnings.Add($"Build window: the icon '{build.Icon}' could not be used ({e.Message}).");
+                }
+            }
+
             var uiContext = new ExportContext(_scenes[0], _paths, _ui, assets, warnings);
             files.Add((UiExporter.FileName, UiExporter.Write(uiContext)));
-            files.Insert(0, ("GameGenerator.cs", WriteEntryPoint(registered, _paths.Name, build.Splash == SplashMode.Image && splashImage == null ? SplashMode.Default : build.Splash, splashImage)));
+            files.Insert(0, ("GameGenerator.cs", WriteEntryPoint(registered, _paths.Name, build.Splash == SplashMode.Image && splashImage == null ? SplashMode.Default : build.Splash, splashImage, iconGame)));
 
             var utf8 = new UTF8Encoding(false);
             File.WriteAllText(Path.Combine(staging, "Game.cs"), Merge(files.Select(f => f.text)), utf8);
-            File.WriteAllText(Path.Combine(staging, "GeneratedGame.csproj"), ProjectFileFor(warnings, build.Compilation), utf8);
+            File.WriteAllText(Path.Combine(staging, "GeneratedGame.csproj"), ProjectFileFor(warnings, build.Compilation, build.ExecutableName(), iconFile), utf8);
 
             SwapIn(staging, folder);
 
@@ -229,7 +247,7 @@ public sealed class GameExporter
     /// <summary>A project folder as seen from GeneratedGame.csproj (MSBuild path with backslashes).</summary>
     private string Relative(string folder) => Path.GetRelativePath(_paths.GeneratedGame, folder).Replace('/', '\\');
 
-    private string ProjectFileFor(List<string> warnings, CompilationType compilation)
+    private string ProjectFileFor(List<string> warnings, CompilationType compilation, string exeName, string? iconFile)
     {
         string engineProject, engineDirectory, customShaders = "";
         if (_paths.IsEngineSandbox)
@@ -253,7 +271,9 @@ public sealed class GameExporter
         }
         return ProjectFile.Replace("{SKYBOX}", Relative(_paths.Skybox)).Replace("{PREFABS}", Relative(_paths.Prefabs))
             .Replace("{ENGINEDIR}", engineDirectory).Replace("{ENGINE}", engineProject).Replace("{CUSTOMSHADERS}", customShaders)
-            .Replace("{PUBLISH}", PublishProperties(compilation));
+            .Replace("{PUBLISH}", PublishProperties(compilation))
+            .Replace("{EXENAME}", System.Security.SecurityElement.Escape(exeName))
+            .Replace("{ICON}", iconFile != null ? $"<ApplicationIcon>{iconFile}</ApplicationIcon>" : "<!-- no icon: set one in the Build window -->");
     }
 
     /// <summary>
@@ -301,7 +321,8 @@ public sealed class GameExporter
                 <Nullable>enable</Nullable>
                 <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
                 <RollForward>Major</RollForward>
-                <AssemblyName>GeneratedGame</AssemblyName>
+                <AssemblyName>{EXENAME}</AssemblyName>
+                {ICON}
                 <RootNamespace>SolciteEngine.Generated</RootNamespace>
                 <StartupObject>SolciteEngine.Generated.GameProgram</StartupObject>
                 <DefineConstants>$(DefineConstants);STANDALONE_GAME</DefineConstants>
@@ -324,7 +345,7 @@ public sealed class GameExporter
             <ItemGroup>
                 <!-- Scripts, effects and settings are found by reflection: keep the engine and the game whole when trimming -->
                 <TrimmerRootAssembly Include="SolciteEngine" />
-                <TrimmerRootAssembly Include="GeneratedGame" />
+                <TrimmerRootAssembly Include="{EXENAME}" />
                 <!-- BepuPhysics creates its constraint processors with Activator.CreateInstance: trimmed or Native AOT, the first Rigidbody would crash -->
                 <TrimmerRootAssembly Include="BepuPhysics" />
                 <TrimmerRootAssembly Include="BepuUtilities" />
@@ -369,7 +390,7 @@ public sealed class GameExporter
         return w.ToString();
     }
 
-    private static string WriteEntryPoint(IReadOnlyList<(string name, string ns)> scenes, string gameName, SplashMode splash, string? splashImage)
+    private static string WriteEntryPoint(IReadOnlyList<(string name, string ns)> scenes, string gameName, SplashMode splash, string? splashImage, string? icon)
     {
         var w = new CodeWriter("The entry point of the generated game: the game UI, then every scene, starting with the first.");
         w.Line("/// <summary>");
@@ -387,6 +408,7 @@ public sealed class GameExporter
         w.Open("public static void ApplyBuildSettings(Window window)");
         w.Line($"window.Splash.Mode = global::SolciteEngine.Scripting.SplashMode.{splash};");
         if (splash == SplashMode.Image && splashImage != null) w.Line($"window.Splash.ImagePath = {Str(splashImage)};");
+        if (icon != null) w.Line($"window.IconPath = {Str(icon)};");
         w.Close();
         w.Line();
         w.Open("public static void Build(Window window)");

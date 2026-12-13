@@ -145,6 +145,8 @@ the project folder (commit it) and applied by **Compile**:
 | Setting | Choices |
 |---|---|
 | Compilation type | `ReadyToRun` (trimmed single-file exe, the default), `Native AOT` (machine code, nothing to decompile, needs the C++ build tools to publish), `Standard` (plain .NET, the player needs the .NET 8 runtime) |
+| Executable name | the name of the exe (`MyGame` gives `MyGame.exe`); empty keeps `GeneratedGame` |
+| Icon | a png / jpg / ico (drop it on the icon frame): the Windows exe's icon (an `.ico` with every size is made for you) and the game window's icon on every platform |
 | Splash screen | the SolciteEngine splash, your own picture (drop a png / jpg on the window while Build is open), or none |
 
 More options will land here later.

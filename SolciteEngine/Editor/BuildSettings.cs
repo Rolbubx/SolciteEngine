@@ -25,6 +25,12 @@ public sealed class BuildSettings
 {
     public const string FileName = "build.json";
 
+    /// <summary>The executable's name without extension (<c>MyGame</c> gives MyGame.exe). Empty keeps the default, GeneratedGame.</summary>
+    public string ExeName { get; set; } = "";
+
+    /// <summary>The game's icon (png, jpg or ico), relative to the project's assets folder or a full path. Empty: no icon.</summary>
+    public string Icon { get; set; } = "";
+
     /// <summary>How the game is compiled.</summary>
     public CompilationType Compilation { get; set; } = CompilationType.ReadyToRun;
 
@@ -62,6 +68,26 @@ public sealed class BuildSettings
         {
             Utils.Log.Warn($"Could not save {FileName}: {e.Message}");
         }
+    }
+
+    /// <summary>The name used for the executable: <see cref="ExeName"/> cleaned up (letters, digits, space, '_', '-', '.'), or GeneratedGame.</summary>
+    public string ExecutableName()
+    {
+        string name = ExeName.Trim();
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        name = new string(name.Where(c => char.IsLetterOrDigit(c) || c is ' ' or '_' or '-' or '.').ToArray()).Trim(' ', '.');
+        if (name.Length > 64) name = name[..64].TrimEnd(' ', '.');
+        return name.Length == 0 ? DefaultExeName : name;
+    }
+
+    public const string DefaultExeName = "GeneratedGame";
+
+    /// <summary>The icon as a file on disk, or null if there is none.</summary>
+    public string? ResolveIcon(ProjectPaths paths)
+    {
+        if (Icon.Length == 0) return null;
+        string full = Path.IsPathRooted(Icon) ? Icon : Path.Combine(paths.Assets, Icon);
+        return File.Exists(full) ? full : null;
     }
 
     /// <summary>The picture as a file on disk (the setting is relative to the project's assets), or null if there is none.</summary>
