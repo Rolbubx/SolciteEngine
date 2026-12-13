@@ -21,6 +21,11 @@ public sealed class Mesh : IDisposable
     public PrimitiveType PrimitiveType { get; }
     public Aabb Bounds { get; private set; }
 
+    /// <summary>Bone influences of every vertex (null for a mesh that is not skinned). See <see cref="SetSkin"/>.</summary>
+    public MeshSkin? Skin { get; private set; }
+
+    private int _skinVbo;
+
     /// <summary>Where this mesh came from, as C# code that recreates it (e.g. "Primitives.Cube(1f)"); null if unknown.</summary>
     public string? Origin { get; set; }
 
@@ -103,6 +108,24 @@ public sealed class Mesh : IDisposable
         Attribute(3, 3, nameof(Vertex.Tangent), stride);
         Attribute(4, 4, nameof(Vertex.Color), stride);
 
+        GL.BindVertexArray(0);
+    }
+
+    /// <summary>Makes this a skinned mesh: the GPU moves its vertices with the bones of the object's <see cref="SkeletonPose"/>.</summary>
+    public void SetSkin(MeshSkin skin)
+    {
+        if (skin.Vertices.Length != Vertices.Length) throw new ArgumentException("The skin needs one entry per vertex.", nameof(skin));
+        Skin = skin;
+        if (Headless) return;
+
+        GL.BindVertexArray(_vao);
+        _skinVbo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _skinVbo);
+        GL.BufferData(BufferTarget.ArrayBuffer, skin.Vertices.Length * VertexSkin.SizeInBytes, skin.Vertices, BufferUsageHint.StaticDraw);
+        GL.EnableVertexAttribArray(5);
+        GL.VertexAttribPointer(5, 4, VertexAttribPointerType.Float, false, VertexSkin.SizeInBytes, 0);
+        GL.EnableVertexAttribArray(6);
+        GL.VertexAttribPointer(6, 4, VertexAttribPointerType.Float, false, VertexSkin.SizeInBytes, 16);
         GL.BindVertexArray(0);
     }
 
@@ -205,5 +228,6 @@ public sealed class Mesh : IDisposable
         GL.DeleteVertexArray(_vao);
         GL.DeleteBuffer(_vbo);
         GL.DeleteBuffer(_ebo);
+        if (_skinVbo != 0) GL.DeleteBuffer(_skinVbo);
     }
 }

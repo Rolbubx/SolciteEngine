@@ -18,6 +18,18 @@ public sealed class Model : IDisposable
     public IReadOnlyList<ModelPart> Parts => _parts;
     public Aabb Bounds { get; private set; }
 
+    /// <summary>The node hierarchy of a model with bones or animated parts (null for an ordinary, static model).</summary>
+    public Skeleton? Skeleton { get; internal set; }
+
+    /// <summary>The animations that came with the model (see <see cref="Scripting.Animator"/>).</summary>
+    public IReadOnlyList<AnimationClip> Animations { get; internal set; } = Array.Empty<AnimationClip>();
+
+    /// <summary>
+    /// The room an animated model can take: its rest <see cref="Bounds"/> grown by half its size on every side (arms
+    /// swing, jumps lift it). What culling uses; collision keeps using <see cref="Bounds"/>.
+    /// </summary>
+    public Aabb AnimatedBounds => Skeleton == null ? Bounds : new Aabb(Bounds.Min - Bounds.Extents * 0.5f, Bounds.Max + Bounds.Extents * 0.5f);
+
     /// <summary>Absolute path of the file this model was imported from (null for procedural models).</summary>
     public string? SourcePath { get; internal set; }
 

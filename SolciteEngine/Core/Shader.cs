@@ -163,6 +163,21 @@ public sealed class Shader : IDisposable
     public void SetMatrix3(string name, Matrix3 m) =>
         GL.ProgramUniformMatrix3(Handle, Location(name), false, ref m);
 
+    /// <summary>Sets an array of matrices (each 16 floats, row by row as <see cref="Matrix4"/> is laid out).</summary>
+    public void SetMatrix4Array(string name, float[] matrices, int count) =>
+        GL.ProgramUniformMatrix4(Handle, Location(name), count, false, matrices);
+
+    private int _skinned = -1;
+
+    /// <summary>Tells the vertex shader whether the next draws are skinned (sets the uniform only when it changes).</summary>
+    public void SetSkinned(bool skinned)
+    {
+        int value = skinned ? 1 : 0;
+        if (_skinned == value) return;
+        _skinned = value;
+        GL.ProgramUniform1(Handle, Location("uSkinned"), value);
+    }
+
     public void SetMatrix4(string name, Matrix4 m) =>
         GL.ProgramUniformMatrix4(Handle, Location(name), false, ref m);
 

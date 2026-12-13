@@ -3,6 +3,8 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec3 aTangent;
 layout(location = 4) in vec4 aColor;
+layout(location = 5) in vec4 aBoneIds;      // skinned meshes: the four bones that move this vertex...
+layout(location = 6) in vec4 aBoneWeights;  // ...and how much each does
 
 uniform mat4 uModel;
 uniform mat4 uView;
@@ -13,6 +15,8 @@ uniform vec2 uUvScale;
 uniform vec4 uClipPlane;   // keep geometry where dot(worldPos, xyz) + w >= 0 (reflection pass; GL_CLIP_DISTANCE0)
 uniform float uVertexSnap; // screen shaders with 'vertexSnap N': vertices snap to a grid N rows high (0 = off)
 uniform vec2 uScreenSize;
+uniform bool uSkinned;
+uniform mat4 uBones[128];
 
 out VS_OUT
 {
@@ -31,8 +35,19 @@ out VS_OUT
 
 void main()
 {
-    vec3 worldPos = (uModel * vec4(aPosition, 1.0)).xyz;
-    vec3 worldNormal = normalize(uNormalMatrix * aNormal);
+    vec3 localPosition = aPosition;
+    vec3 localNormal = aNormal;
+    vec3 localTangent = aTangent;
+    if (uSkinned)
+    {
+        mat4 skin = uBones[int(aBoneIds.x + 0.5)] * aBoneWeights.x + uBones[int(aBoneIds.y + 0.5)] * aBoneWeights.y +
+                    uBones[int(aBoneIds.z + 0.5)] * aBoneWeights.z + uBones[int(aBoneIds.w + 0.5)] * aBoneWeights.w;
+        localPosition = (skin * vec4(aPosition, 1.0)).xyz;
+        localNormal = mat3(skin) * aNormal;
+        localTangent = mat3(skin) * aTangent;
+    }
+    vec3 worldPos = (uModel * vec4(localPosition, 1.0)).xyz;
+    vec3 worldNormal = normalize(uNormalMatrix * localNormal);
     vec2 uv = aUV * uUvScale;
     vec3 objectPos = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     //@USER_VERTEX_CALL@
@@ -40,11 +55,11 @@ void main()
     vec4 world = vec4(worldPos, 1.0);
     vs.worldPos = worldPos;
     vs.normal = normalize(worldNormal);
-    vs.tangent = normalize(mat3(uModel) * aTangent);
+    vs.tangent = normalize(mat3(uModel) * localTangent);
     vs.uv = uv;
     vs.color = aColor;
     vs.lightSpacePos = uLightSpace * world;
-    vs.localPos = aPosition;
+    vs.localPos = localPosition;
     vs.objectPos = objectPos;
     gl_ClipDistance[0] = dot(world, uClipPlane);
     gl_Position = uProjection * uView * world;

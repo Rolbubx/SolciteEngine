@@ -96,6 +96,7 @@ public sealed class OcclusionCuller : IDisposable
                 any = true;
                 depthShader.Use();
                 depthShader.SetMatrix4("uLightSpace", viewProjection);
+                depthShader.SetSkinned(false);
                 GL.ColorMask(false, false, false, false);
                 GL.DepthMask(false);
                 GL.Disable(EnableCap.CullFace);   // a box seen from inside still has to count

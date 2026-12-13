@@ -56,12 +56,25 @@ internal static unsafe class ModelLoader
             PostProcessSteps.SortByPrimitiveType |
             PostProcessSteps.ImproveCacheLocality |
             PostProcessSteps.RemoveRedundantMaterials |   // identical materials become one...
-            PostProcessSteps.OptimizeMeshes |             // ...so meshes sharing a material merge: fewer draw calls
-            PostProcessSteps.PreTransformVertices; // flattens the node tree into world-space meshes
+            PostProcessSteps.LimitBoneWeights;            // at most four bones move a vertex
 
         AiScene* scene = assimp.ImportFile(path, (uint)steps);
         if (scene == null || scene->MRootNode == null || (scene->MFlags & (uint)SceneFlags.Incomplete) != 0)
             throw new InvalidOperationException($"Assimp failed to import '{path}': {assimp.GetErrorStringS()}");
+
+        // A model with bones (or animated parts) keeps its node tree: the pose moves it. Any other is flattened into
+        // world-space meshes, and meshes sharing a material merge (fewer draw calls).
+        bool skeletal = HasSkeleton(scene);
+        if (!skeletal)
+        {
+            AiScene* flattened = assimp.ApplyPostProcessing(scene, (uint)(PostProcessSteps.OptimizeMeshes | PostProcessSteps.PreTransformVertices));
+            if (flattened == null)
+            {
+                assimp.ReleaseImport(scene);
+                throw new InvalidOperationException($"Assimp failed to process '{path}': {assimp.GetErrorStringS()}");
+            }
+            scene = flattened;
+        }
 
         try
         {
@@ -77,18 +90,39 @@ internal static unsafe class ModelLoader
 
             // Textures first, all of them decoded at once on every core (the slowest part of loading a big model),
             // while the meshes are built on this thread.
-            var used = new List<uint>();
-            for (uint i = 0; i < scene->MNumMeshes; i++)
-            {
-                AiMesh* aiMesh = scene->MMeshes[i];
-                if (aiMesh->MNumVertices == 0 || aiMesh->MNumFaces == 0) continue;
-                used.Add(i);
-                RequestTextures(context, scene->MMaterials[aiMesh->MMaterialIndex]);
-            }
+            Dictionary<nint, int>? nodeIndex = null;
+            Skeleton? skeleton = skeletal ? BuildSkeleton(scene, out nodeIndex) : null;
+            var used = new List<(uint mesh, int node)>();   // node: the skeleton node a mesh hangs on (-1: none)
+            if (skeleton != null) CollectMeshInstances(scene, scene->MRootNode, nodeIndex!, used);
+            else
+                for (uint i = 0; i < scene->MNumMeshes; i++) used.Add((i, -1));
+            used.RemoveAll(u => scene->MMeshes[u.mesh]->MNumVertices == 0 || scene->MMeshes[u.mesh]->MNumFaces == 0);
+            foreach (var (i, _) in used) RequestTextures(context, scene->MMaterials[scene->MMeshes[i]->MMaterialIndex]);
             var decoding = DecodeTexturesAsync(context);
 
             var meshes = new List<(uint index, Mesh mesh)>();
-            foreach (uint i in used) meshes.Add((i, BuildMesh(scene->MMeshes[i])));
+            var skinned = new Dictionary<uint, Mesh>();   // a skinned mesh is one object, whatever number of nodes name it
+            foreach (var (i, node) in used)
+            {
+                AiMesh* aiMesh = scene->MMeshes[i];
+                if (skeleton != null && aiMesh->MNumBones > 0)
+                {
+                    if (!skinned.TryGetValue(i, out var shared))
+                    {
+                        shared = BuildMesh(aiMesh);
+                        shared.SetSkin(BuildSkin(aiMesh, skeleton, path));
+                        skinned[i] = shared;
+                    }
+                    meshes.Add((i, shared));
+                }
+                else
+                {
+                    var mesh = BuildMesh(aiMesh);
+                    // A part without bones follows its node, rigidly.
+                    if (skeleton != null) mesh.SetSkin(RigidSkin(mesh.Vertices.Length, node));
+                    meshes.Add((i, mesh));
+                }
+            }
 
             decoding.Wait();
             long decodedMs = watch.ElapsedMilliseconds;
@@ -111,6 +145,11 @@ internal static unsafe class ModelLoader
                 SourcePath = Path.GetFullPath(path),
             };
             model.SourceFiles = context.Files.ToList();
+            if (skeleton != null)
+            {
+                model.Skeleton = skeleton;
+                model.Animations = BuildAnimations(scene, skeleton);
+            }
             int textureCount = context.Textures.Values.Count(t => t != null);
             Log.Info($"'{Path.GetFileName(path)}': {parts.Count} part(s), {parts.Sum(p => p.Mesh.Indices.Length / 3)} triangles, " +
                      $"{textureCount} texture(s) in {watch.ElapsedMilliseconds} ms (Assimp {importMs} ms" +
@@ -121,6 +160,164 @@ internal static unsafe class ModelLoader
         {
             assimp.ReleaseImport(scene);
         }
+    }
+
+    // ---- skeletons and animations ----------------------------------------------------------------
+
+    /// <summary>True if the file has bones or animations: it needs its node tree.</summary>
+    private static bool HasSkeleton(AiScene* scene)
+    {
+        if (scene->MNumAnimations > 0) return true;
+        for (uint i = 0; i < scene->MNumMeshes; i++)
+            if (scene->MMeshes[i]->MNumBones > 0) return true;
+        return false;
+    }
+
+    /// <summary>Assimp's matrices (column vectors) as the engine's (row vectors).</summary>
+    internal static Matrix4 ToMatrix(System.Numerics.Matrix4x4 m) =>
+        new(m.M11, m.M21, m.M31, m.M41, m.M12, m.M22, m.M32, m.M42, m.M13, m.M23, m.M33, m.M43, m.M14, m.M24, m.M34, m.M44);
+
+    private static Skeleton BuildSkeleton(AiScene* scene, out Dictionary<nint, int> index)
+    {
+        var names = new List<string>();
+        var parents = new List<int>();
+        var locals = new List<Matrix4>();
+        var found = new Dictionary<nint, int>();
+        void Visit(Node* node, int parent)
+        {
+            int id = names.Count;
+            found[(nint)node] = id;
+            names.Add(node->MName.AsString);
+            parents.Add(parent);
+            locals.Add(ToMatrix(node->MTransformation));
+            for (uint c = 0; c < node->MNumChildren; c++) Visit(node->MChildren[c], id);
+        }
+        Visit(scene->MRootNode, -1);
+        index = found;
+        return new Skeleton(names.ToArray(), parents.ToArray(), locals.ToArray());
+    }
+
+    private static void CollectMeshInstances(AiScene* scene, Node* node, Dictionary<nint, int> index, List<(uint, int)> result)
+    {
+        for (uint m = 0; m < node->MNumMeshes; m++) result.Add((node->MMeshes[m], index[(nint)node]));
+        for (uint c = 0; c < node->MNumChildren; c++) CollectMeshInstances(scene, node->MChildren[c], index, result);
+    }
+
+    private static MeshSkin BuildSkin(AiMesh* m, Skeleton skeleton, string file)
+    {
+        int vertexCount = (int)m->MNumVertices;
+        var ids = new float[vertexCount * 4];
+        var weights = new float[vertexCount * 4];
+        var used = new int[vertexCount];
+
+        var nodes = new List<int>();
+        var offsets = new List<Matrix4>();
+        for (uint b = 0; b < m->MNumBones; b++)
+        {
+            Bone* bone = m->MBones[b];
+            int node = skeleton.IndexOf(bone->MName.AsString);
+            if (node < 0) continue;
+            int slot = nodes.Count;
+            if (slot >= MeshSkin.MaxBones)
+            {
+                Log.Warn($"'{Path.GetFileName(file)}': a mesh uses more than {MeshSkin.MaxBones} bones; the others are ignored.");
+                break;
+            }
+            nodes.Add(node);
+            offsets.Add(ToMatrix(bone->MOffsetMatrix));
+            for (uint w = 0; w < bone->MNumWeights; w++)
+            {
+                var weight = bone->MWeights[w];
+                int v = (int)weight.MVertexId;
+                if (v >= vertexCount || weight.MWeight <= 0f) continue;
+                int at = used[v];
+                if (at == 4)   // more than four: the smallest goes
+                {
+                    int smallest = 0;
+                    for (int k = 1; k < 4; k++) if (weights[v * 4 + k] < weights[v * 4 + smallest]) smallest = k;
+                    if (weights[v * 4 + smallest] >= weight.MWeight) continue;
+                    at = smallest;
+                }
+                else used[v]++;
+                ids[v * 4 + at] = slot;
+                weights[v * 4 + at] = weight.MWeight;
+            }
+        }
+        if (nodes.Count == 0) { nodes.Add(0); offsets.Add(Matrix4.Identity); }
+
+        var vertices = new VertexSkin[vertexCount];
+        for (int v = 0; v < vertexCount; v++)
+        {
+            float sum = weights[v * 4] + weights[v * 4 + 1] + weights[v * 4 + 2] + weights[v * 4 + 3];
+            if (sum <= 1e-6f)   // no bone moves it: it stays with the first one, as modelled
+            {
+                vertices[v] = new VertexSkin { Bones = Vector4.Zero, Weights = new Vector4(1f, 0f, 0f, 0f) };
+                continue;
+            }
+            vertices[v] = new VertexSkin
+            {
+                Bones = new Vector4(ids[v * 4], ids[v * 4 + 1], ids[v * 4 + 2], ids[v * 4 + 3]),
+                Weights = new Vector4(weights[v * 4], weights[v * 4 + 1], weights[v * 4 + 2], weights[v * 4 + 3]) / sum,
+            };
+        }
+        return new MeshSkin(vertices, nodes.ToArray(), offsets.ToArray());
+    }
+
+    /// <summary>A mesh without bones that belongs to a node: all its vertices follow that node.</summary>
+    private static MeshSkin RigidSkin(int vertexCount, int node)
+    {
+        var vertices = new VertexSkin[vertexCount];
+        Array.Fill(vertices, new VertexSkin { Bones = Vector4.Zero, Weights = new Vector4(1f, 0f, 0f, 0f) });
+        return new MeshSkin(vertices, new[] { Math.Max(node, 0) }, new[] { Matrix4.Identity });
+    }
+
+    private static List<AnimationClip> BuildAnimations(AiScene* scene, Skeleton skeleton)
+    {
+        var clips = new List<AnimationClip>();
+        for (uint a = 0; a < scene->MNumAnimations; a++)
+        {
+            Animation* animation = scene->MAnimations[a];
+            float ticksPerSecond = animation->MTicksPerSecond > 0 ? (float)animation->MTicksPerSecond : 25f;
+            float Seconds(double ticks) => (float)(ticks / ticksPerSecond);
+
+            var tracks = new List<NodeTrack>();
+            for (uint c = 0; c < animation->MNumChannels; c++)
+            {
+                NodeAnim* channel = animation->MChannels[c];
+                int node = skeleton.IndexOf(channel->MNodeName.AsString);
+                if (node < 0) continue;
+
+                var positionTimes = new float[channel->MNumPositionKeys];
+                var positions = new Vector3[positionTimes.Length];
+                for (int k = 0; k < positions.Length; k++)
+                {
+                    var key = channel->MPositionKeys[k];
+                    positionTimes[k] = Seconds(key.MTime);
+                    positions[k] = new Vector3(key.MValue.X, key.MValue.Y, key.MValue.Z);
+                }
+                var rotationTimes = new float[channel->MNumRotationKeys];
+                var rotations = new Quaternion[rotationTimes.Length];
+                for (int k = 0; k < rotations.Length; k++)
+                {
+                    var key = channel->MRotationKeys[k];
+                    rotationTimes[k] = Seconds(key.MTime);
+                    rotations[k] = new Quaternion(key.MValue.X, key.MValue.Y, key.MValue.Z, key.MValue.W);
+                }
+                var scaleTimes = new float[channel->MNumScalingKeys];
+                var scales = new Vector3[scaleTimes.Length];
+                for (int k = 0; k < scales.Length; k++)
+                {
+                    var key = channel->MScalingKeys[k];
+                    scaleTimes[k] = Seconds(key.MTime);
+                    scales[k] = new Vector3(key.MValue.X, key.MValue.Y, key.MValue.Z);
+                }
+                tracks.Add(new NodeTrack(node, positionTimes, positions, rotationTimes, rotations, scaleTimes, scales));
+            }
+
+            string name = animation->MName.AsString;
+            clips.Add(new AnimationClip(string.IsNullOrEmpty(name) ? $"clip{a}" : name, Seconds(animation->MDuration), tracks.ToArray()));
+        }
+        return clips;
     }
 
     // ---- meshes ----------------------------------------------------------------------------------
@@ -339,6 +536,11 @@ internal static unsafe class ModelLoader
     {
         foreach (var (key, pending) in ctx.Pending)
         {
+            if (Mesh.Headless)   // no graphics context (tests, tools): the model has its geometry but no images
+            {
+                ctx.Textures[key] = null;
+                continue;
+            }
             if (pending.Rgba == null)
             {
                 Log.Warn($"Texture '{pending.Name}' failed to load: {pending.Error ?? "unknown format"}");

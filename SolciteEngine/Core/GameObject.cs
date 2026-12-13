@@ -195,17 +195,17 @@ public sealed class GameObject
     // ---- bounds ----------------------------------------------------------------------------------
 
     /// <summary>World-space AABB of the model under the current transform.</summary>
-    public Aabb Bounds => _model.Bounds.Transformed(Transform.WorldMatrix);
+    public Aabb Bounds => _model.AnimatedBounds.Transformed(Transform.WorldMatrix);
 
     public BoundingSphere BoundingSphere
     {
         get
         {
             var world = Transform.WorldMatrix;
-            var center = Vector3.TransformPosition(_model.Bounds.Center, world);
+            var center = Vector3.TransformPosition(_model.AnimatedBounds.Center, world);
             var s = world.ExtractScale();
             float maxScale = MathF.Max(MathF.Abs(s.X), MathF.Max(MathF.Abs(s.Y), MathF.Abs(s.Z)));
-            return new BoundingSphere(center, _model.Bounds.Extents.Length * maxScale);
+            return new BoundingSphere(center, _model.AnimatedBounds.Extents.Length * maxScale);
         }
     }
 
@@ -540,9 +540,13 @@ public sealed class GameObject
         bool wire = Wireframe || forceWireframe;
         if (wire) GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
 
-        foreach (var part in _model.Parts)
+        var pose = Pose;
+        var parts = _model.Parts;
+        for (int i = 0; i < parts.Count; i++)
         {
+            var part = parts[i];
             ApplyMaterial(shader, part.Material);
+            ApplySkin(shader, pose, i, part.Mesh);
             part.Mesh.Draw();
         }
 
@@ -554,7 +558,25 @@ public sealed class GameObject
     {
         if (!Visible || !Enabled || IsDestroyed || !CastShadow) return;
         depthShader.SetMatrix4("uModel", Transform.WorldMatrix);
-        foreach (var part in _model.Parts) part.Mesh.Draw();
+        var pose = Pose;
+        var parts = _model.Parts;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            ApplySkin(depthShader, pose, i, parts[i].Mesh);
+            parts[i].Mesh.Draw();
+        }
+    }
+
+    /// <summary>The pose of an object whose model has bones or animated parts (null for a static model). An <see cref="Scripting.Animator"/> moves it.</summary>
+    public SkeletonPose? Pose => _model.Skeleton == null ? null : _pose ??= new SkeletonPose(_model);
+
+    private SkeletonPose? _pose;
+
+    private static void ApplySkin(Shader shader, SkeletonPose? pose, int part, Mesh mesh)
+    {
+        var bones = pose != null && mesh.Skin != null ? pose.BonesOf(part) : null;
+        shader.SetSkinned(bones != null);
+        if (bones != null) shader.SetMatrix4Array("uBones", bones, mesh.Skin!.BoneNodes.Length);
     }
 
     private void ApplyMaterial(Shader shader, Material part)

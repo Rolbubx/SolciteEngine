@@ -20,6 +20,8 @@ it in C#, and ship a game that contains only the runtime it needs.
 - **Physics**: rigid bodies on [BepuPhysics](https://github.com/bepu/bepuphysics2) (`Rigidbody`: mass, friction, bounce,
   kinematic bodies, triggers), hinge / ball / fixed / spring joints, raycasts and sphere casts, fixed-step simulation with
   interpolation.
+- **Animation**: skeletal animation with GPU skinning (up to 4 bones per vertex): clips from FBX, glTF and DAE models,
+  cross-fading, events and bone positions through the `Animator` script.
 - **Navigation**: a navigation mesh baked from the colliders (slopes, steps, headroom, agent radius), A* pathfinding with
   path smoothing, and a `NavMeshAgent` that walks to a destination around obstacles.
 - **Packages**: drop a `SolcitePackage_<name>.zip` on the editor to import shared scripts, shaders and assets.

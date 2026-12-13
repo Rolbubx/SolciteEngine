@@ -22,11 +22,11 @@ Detailed documentation of the editor and the engine API. For installation, proje
 SolciteEngine/
   Program.cs            entry point: command line, editor or game start-up
   Core/                 window and render loop, scene graph, materials, models, lights, sky, clouds, water, terrain,
-                        grass, collisions, NavMesh (navigation mesh and pathfinding), post-processing base classes
+                        grass, collisions, NavMesh (navigation mesh and pathfinding), Skeleton, AnimationClip and SkeletonPose (skeletal animation), post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
                         FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsaoEffect, TaaEffect, MotionBlurEffect, LensFlareEffect
   Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
-  Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, NavMeshSurface and NavMeshAgent, ScriptCompiler (Roslyn, editor only)
+  Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, NavMeshSurface and NavMeshAgent, Animator, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
   Editor/               the map editor, project launcher and loader, exporter (Compile), importers, gizmos
   Gui/                  the immediate-mode UI toolkit (SkiaSharp)
@@ -331,6 +331,46 @@ Scripts can have `string` settings (that is how a joint names its `Target`); the
 
 `Scene.Physics` is the simulation itself (`BodyCount`, `StaticCount`) and exists only while a Rigidbody (or a physics query)
 needs it. The MCP `attach_component` tool also attaches `Rigidbody` and the joints.
+
+## Skeletal animation
+
+Import a model with bones and animations (FBX, glTF/GLB or DAE, from Mixamo or Blender for instance) and its animations come
+with it: put an **`Animator`** on the object and press Play. The skinning (bending the mesh with its bones) runs on the GPU,
+shadows and reflections included. Models without bones load exactly as before; a model with only animated parts (a fan, a door)
+keeps its node tree so its animation plays too.
+
+| Setting | |
+|---|---|
+| `Clip` | the animation played at start (empty: the first one) |
+| `Speed`, `Loop`, `Paused` | playback; a negative speed plays backwards |
+| `FadeTime` | seconds spent blending when you switch clips |
+| `PlayOnStart` | start `Clip` when the scene starts |
+
+```csharp
+public class Hero : Script
+{
+    public override void OnStart()
+    {
+        var animator = Self.GetScript<Animator>();
+        animator.AddEvent("Run", 0.25f, () => Game.Log("left foot"));   // runs whenever the clip passes 0.25 s
+        animator.ClipFinished += clip => { if (clip == "Attack") animator.Play("Idle"); };
+    }
+
+    public override void OnUpdate(float dt)
+    {
+        var animator = Self.GetScript<Animator>();
+        if (Game.IsKeyDown(Keys.Space)) animator.Play("Attack", loop: false);
+        else if (animator.CurrentClip != "Attack" || !animator.IsPlaying) animator.Play(Game.IsKeyDown(Keys.W) ? "Run" : "Idle");
+    }
+}
+```
+
+`Play(name, fade, loop)` cross-fades from the clip playing (asking for the one already playing does nothing); `Stop()` returns
+to the rest pose, `Seek(seconds)` jumps, `Clips` lists the names, `CurrentClip`, `Time`, `NormalizedTime` and `IsPlaying` tell
+where it is. `TryGetBonePosition("RightHand", out var position)` gives a bone's world position (to hang a weapon on it).
+
+Limits: at most 128 bones per mesh and 4 bones per vertex; culling uses a generous box around the model (arms swing out of
+its rest shape); clicking an animated object in the editor picks its rest shape.
 
 ## Navigation (navmesh)
 
