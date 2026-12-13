@@ -44,6 +44,7 @@ uniform mat4 uSpotLightSpace[MAX_SPOT_LIGHTS];
 uniform vec4 uSpotShadow[MAX_SPOT_LIGHTS];   // xy = the tile's corner in the atlas, z = tan(half field of view), w = 1 if this spot casts shadows
 uniform vec4 uHighlight; // a > 0: flat colour override (selection outline)
 uniform int uDebugView;  // 0 = final picture, else one of the DebugView values
+uniform float uReflection;   // screen-space reflection strength of this surface; below 0 = from metallic and roughness
 
 uniform float uFogDensity;   // per metre
 uniform vec3 uFogColor;
@@ -661,6 +662,6 @@ void main()
     // Screen-space reflections read this back from the HDR image's alpha: 1 - how mirror-like this surface is
     // (smooth and metallic = high). Alpha 1 (every other shader, blended objects) means "no screen-space reflection".
     float smoothness = 1.0 - rough;
-    float mirrorness = smoothness * smoothness * mix(0.2, 1.0, metallic);
+    float mirrorness = uReflection >= 0.0 ? clamp(uReflection, 0.0, 1.0) : smoothness * smoothness * mix(0.2, 1.0, metallic);
     FragColor = vec4(result, base.a >= 0.999 ? 1.0 - mirrorness : base.a);
 }

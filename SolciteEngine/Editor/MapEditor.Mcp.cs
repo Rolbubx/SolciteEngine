@@ -124,7 +124,7 @@ public sealed partial class MapEditor
                 {
                     ["type"] = "object",
                     ["description"] = "Optional. Any public property of the object by name: position/rotation(Euler degrees, as [x,y,z]), " +
-                        "scale ([x,y,z] or a number), color ([r,g,b(,a)] 0-1 or \"#rrggbb\"), Tag, Enabled, Visible, CastShadow, Opacity, Intensity, Range...",
+                        "scale ([x,y,z] or a number), color ([r,g,b(,a)] 0-1 or \"#rrggbb\"), Tag, Enabled, Visible, CastShadow, CastReflection, Opacity, Intensity, Range...",
                 },
             }, "type", "name"),
             CreateObject);

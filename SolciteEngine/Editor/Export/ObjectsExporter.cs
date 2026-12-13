@@ -62,6 +62,7 @@ public static class ObjectsExporter
         if (!obj.Visible) flags.Add("Visible = false");
         if (!obj.CastShadow) flags.Add("CastShadow = false");
         if (!obj.ReceiveShadow) flags.Add("ReceiveShadow = false");
+        if (obj.CastReflection) flags.Add("CastReflection = true");
         if (obj.Wireframe) flags.Add("Wireframe = true");
         if (!obj.CullFace) flags.Add("CullFace = false");
         if (obj.Collision != CollisionMode.Mesh) flags.Add($"Collision = {Literal(obj.Collision)}");

@@ -98,6 +98,7 @@ public sealed class PrefabLibrary
             Visible = obj.Visible,
             CastShadow = obj.CastShadow,
             ReceiveShadow = obj.ReceiveShadow,
+            CastReflection = obj.CastReflection,
             Wireframe = obj.Wireframe,
             CullFace = obj.CullFace,
             Collision = obj.Collision.ToString(),

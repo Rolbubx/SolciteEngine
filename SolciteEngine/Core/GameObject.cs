@@ -178,6 +178,12 @@ public sealed class GameObject
 
     public bool CastShadow { get; set; } = true;
     public bool ReceiveShadow { get; set; } = true;
+
+    /// <summary>
+    /// Shows this object in the screen-space reflections of reflective surfaces (see <see cref="Material.Reflection"/>).
+    /// Off by default: tick it on the objects that should be mirrored.
+    /// </summary>
+    public bool CastReflection { get; set; }
     public bool Wireframe { get; set; }
     public bool CullFace { get; set; } = true;
 
@@ -323,6 +329,7 @@ public sealed class GameObject
             Visible = Visible,
             CastShadow = CastShadow,
             ReceiveShadow = ReceiveShadow,
+            CastReflection = CastReflection,
             Wireframe = Wireframe,
             CullFace = CullFace,
             OnUpdate = OnUpdate,
@@ -577,7 +584,13 @@ public sealed class GameObject
     /// <summary>Depth-only draw used by the shadow pass.</summary>
     public void DrawShadow(Shader depthShader)
     {
-        if (!Visible || !Enabled || IsDestroyed || !CastShadow) return;
+        if (CastShadow) DrawDepth(depthShader);
+    }
+
+    /// <summary>Depth-only draw, whatever the shadow setting (also used to find what reflections may show).</summary>
+    internal void DrawDepth(Shader depthShader)
+    {
+        if (!Visible || !Enabled || IsDestroyed) return;
         depthShader.SetMatrix4("uModel", Transform.WorldMatrix);
         var pose = Pose;
         var parts = _model.Parts;
@@ -637,6 +650,7 @@ public sealed class GameObject
             : MathF.Sqrt(2f / (Material.Shininess + 2f));
         shader.SetFloat("uMetallic", metallic);
         shader.SetFloat("uRoughness", roughness);
+        shader.SetFloat("uReflection", Material.Reflection);
         BindMap(shader, Material.MetallicRoughnessMap ?? part.MetallicRoughnessMap, TextureUnit.Texture4, "uHasMR");
         BindMap(shader, Material.OcclusionMap ?? part.OcclusionMap, TextureUnit.Texture6, "uHasAO");
         var emissiveMap = Material.EmissiveMap ?? part.EmissiveMap;

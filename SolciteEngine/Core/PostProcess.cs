@@ -34,6 +34,7 @@ public sealed class PostProcess : IDisposable
     /// <summary>Set by the renderer each frame: the sun shadow map for effects that march through the scene.</summary>
     internal int Quality { get; set; }
     internal int ShadowTexture { get; set; }
+    internal int ReflectionCasterTexture { get; set; }
     internal Matrix4 ShadowMatrix { get; set; }
 
     public IReadOnlyList<PostEffect> Effects => _effects;
@@ -139,6 +140,7 @@ public sealed class PostProcess : IDisposable
         _context.Scene = scene;
         _context.Quality = Quality;
         _context.ShadowTexture = ShadowTexture;
+        _context.ReflectionCasterTexture = ReflectionCasterTexture;
         _context.ShadowMatrix = ShadowMatrix;
         _context.DeltaTime = now - _lastTime;
         _context.Time = now;

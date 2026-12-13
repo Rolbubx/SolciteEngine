@@ -1,3 +1,4 @@
+using SolciteEngine.Effects;
 using SolciteEngine.Utils;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -30,6 +31,7 @@ public sealed class Renderer : IDisposable
     private readonly Texture _rippleMap;
     private Framebuffer? _puddleBuffer;
     private bool _puddleReady;
+    private Framebuffer? _reflectionCasters;   // depth of the objects with CastReflection, as the camera sees them
     private bool _inMirror;
     private bool _capturingProbe;
     private readonly Shader _probeFilter;
@@ -355,8 +357,32 @@ public sealed class Renderer : IDisposable
         Post.Quality = Quality;
         Post.ShadowTexture = shadows ? Shadow.DepthTexture : 0;
         Post.ShadowMatrix = Shadow.LightSpaceMatrix;
+        Post.ReflectionCasterTexture = !debug && Post.Get<SsrEffect>() is { Enabled: true } ? RenderReflectionCasters(camera) : 0;
         Post.Render(PostShader, resolved.ColorTexture, resolved.DepthTexture, camera, scene, _width, _height, OutputOffset);
         camera.Jitter = Vector2.Zero;
+    }
+
+    /// <summary>Draws the depth of the visible objects that cast reflections; 0 when there are none.</summary>
+    private int RenderReflectionCasters(Camera camera)
+    {
+        if (!_opaque.Exists(o => o.CastReflection)) return 0;
+        _reflectionCasters ??= Framebuffer.CreateDepth(_width, _height);
+        _reflectionCasters.Resize(_width, _height);
+        _reflectionCasters.Bind();
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Less);
+        GL.Clear(ClearBufferMask.DepthBufferBit);
+        Depth.Use();
+        Depth.SetMatrix4("uLightSpace", camera.ViewMatrix * camera.ProjectionMatrix);   // depth.vert's view-projection
+        foreach (var obj in _opaque)
+        {
+            if (!obj.CastReflection) continue;
+            if (obj.CullFace) GL.Enable(EnableCap.CullFace);
+            else GL.Disable(EnableCap.CullFace);
+            obj.DrawDepth(Depth);
+        }
+        return _reflectionCasters.DepthTexture;
     }
 
     private Shader Basic { get; }

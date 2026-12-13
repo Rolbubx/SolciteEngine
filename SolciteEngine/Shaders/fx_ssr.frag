@@ -7,6 +7,7 @@ out vec4 FragColor;
 
 uniform sampler2D uInput;   // the scene (HDR); alpha = 1 - mirrorness
 uniform sampler2D uDepth;
+uniform sampler2D uCasters;  // depth of the objects that cast reflections only
 uniform vec2 uTexel;
 uniform mat4 uViewProj;
 uniform mat4 uInvViewProj;
@@ -89,24 +90,27 @@ void main()
         vec3 s = project(p + r * t);
         if (s.z <= 0.0 || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0) break;
 
-        float sceneD = texture(uDepth, s.xy).r;
+        float sceneD = texture(uCasters, s.xy).r;   // the ray only meets objects that cast reflections
         float sceneZ = linearDepth(sceneD);
         float diff = s.z - sceneZ;   // > 0: the ray went behind the visible surface
         float thick = max(uThickness, t * 0.06);
         if (diff > 0.0 && diff < thick)
         {
-            if (sceneD >= 0.99999) break;   // the sky: keep the lit shader's own sky reflection
+            if (sceneD >= 0.99999) break;   // nothing there: keep the lit shader's own sky reflection
             // Binary search between the last step and this one for a sharper hit
             float lo = prevT, hi = t;
             for (int k = 0; k < 5; k++)
             {
                 float mid = 0.5 * (lo + hi);
                 vec3 sm = project(p + r * mid);
-                float dm = sm.z - linearDepth(texture(uDepth, sm.xy).r);
+                float dm = sm.z - linearDepth(texture(uCasters, sm.xy).r);
                 if (dm > 0.0) hi = mid; else lo = mid;
             }
             vec3 sh = project(p + r * hi);
             hitUV = sh.xy;
+            // Something that casts no reflection stands in front of the hit: its colour must not show
+            float casterZ = linearDepth(texture(uCasters, hitUV).r);
+            if (casterZ - linearDepth(texture(uDepth, hitUV).r) > 0.1 + 0.01 * casterZ) break;
             hit = true;
             // Fade near the screen edges and with the ray's length
             vec2 e = min(hitUV, 1.0 - hitUV);

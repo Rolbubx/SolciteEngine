@@ -353,6 +353,12 @@ Scripts can have `string` settings (that is how a joint names its `Target`); the
 `Scene.Physics` is the simulation itself (`BodyCount`, `StaticCount`) and exists only while a Rigidbody (or a physics query)
 needs it. The MCP `attach_component` tool also attaches `Rigidbody` and the joints.
 
+## Reflections
+
+Screen-space reflections show only the objects that have **Cast Reflection** ticked (Inspector > Rendering, or `obj.CastReflection = true`; off by default).
+How strongly a surface mirrors them is its **Reflection** slider (Inspector > Material, or `obj.Material.Reflection`): 0 = none, 1 = mirror, -1 = automatic from Metallic and Roughness.
+Water, wet-ground puddles and reflection probes are not affected by these two settings.
+
 ## Skeletal animation
 
 Import a model with bones and animations (FBX, glTF/GLB or DAE, from Mixamo or Blender for instance) and its animations come

@@ -199,6 +199,9 @@ public sealed class DebugUI : IDisposable
         g.Slider("Opacity", obj.Opacity, 0f, 1f, v => obj.Opacity = v);
         g.Slider("Metallic", MathF.Max(obj.Material.Metallic, 0f), 0f, 1f, v => obj.Material.Metallic = v);
         g.Slider("Roughness", obj.Material.Roughness >= 0f ? obj.Material.Roughness : MathF.Sqrt(2f / (obj.Shininess + 2f)), 0f, 1f, v => obj.Material.Roughness = v);
+        float smooth = 1f - (obj.Material.Roughness >= 0f ? obj.Material.Roughness : MathF.Sqrt(2f / (obj.Shininess + 2f)));
+        float automatic = smooth * smooth * (0.2f + 0.8f * MathF.Max(obj.Material.Metallic, 0f));
+        g.Slider("Reflection", obj.Material.Reflection >= 0f ? obj.Material.Reflection : automatic, 0f, 1f, v => obj.Material.Reflection = v);
         g.Rgba("Emissive", obj.Material.Emissive, v => obj.Material.Emissive = v);
         g.Slider("Emissive power", obj.Material.EmissiveIntensity, 0f, 10f, v => obj.Material.EmissiveIntensity = v);
         g.Slider("Shininess", obj.Shininess, 1f, 256f, v => obj.Shininess = v, "0");
@@ -212,6 +215,7 @@ public sealed class DebugUI : IDisposable
         g.SeparatorText("Rendering");
         g.Check("Cast shadow", obj.CastShadow, v => obj.CastShadow = v);
         g.Check("Receive shadow", obj.ReceiveShadow, v => obj.ReceiveShadow = v);
+        g.Check("Cast Reflection", obj.CastReflection, v => obj.CastReflection = v);
         g.Check("Wireframe", obj.Wireframe, v => obj.Wireframe = v);
         g.Check("Cull face", obj.CullFace, v => obj.CullFace = v);
 
