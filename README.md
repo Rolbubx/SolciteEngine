@@ -150,6 +150,13 @@ the project folder (commit it) and applied by **Compile**:
 | Icon | a png / jpg / ico (drop it on the icon frame): the Windows exe's icon (an `.ico` with every size is made for you) and the game window's icon on every platform |
 | Splash screen | the SolciteEngine splash, your own picture (drop a png / jpg on the window while Build is open), or none |
 
+**Build game** (top of the window) compiles, then runs `dotnet publish` of the generated game for the chosen platform (Windows
+x64, Linux x64, macOS Apple silicon or Intel) into `builds/<name>-<platform>/` in the project, showing the output as it
+comes; **Cancel** stops it and **Open folder** shows the result. It needs the .NET 8 SDK on the PATH and the engine sources
+(the game is built against them). ReadyToRun and Native AOT build for the system the editor runs on; Standard builds for any
+platform. From the command line, `--build-game` does the same and closes with exit code 0 (built) or 1 (failed):
+`dotnet run --project SolciteEngine -c Editor -- --project Project-MyGame --build-game`.
+
 More options will land here later.
 
 ## Build configurations
@@ -182,6 +189,7 @@ SolciteEngine/publish-game.ps1 -NoAot     # Windows: trimmed ReadyToRun single-f
 | `--camera x,y,z,tx,ty,tz` | fix the view (screenshots) |
 | `--novsync` | uncap the frame rate |
 | `--nosplash` | game: start without the start-up screen |
+| `--build-game` | editor: build the game like the Build window's button, then close (exit code 0 or 1) |
 | `--debug` | enable the debug flag |
 
 ## Continuous integration

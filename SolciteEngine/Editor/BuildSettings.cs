@@ -50,6 +50,9 @@ public sealed class BuildSettings
     /// <summary>With a pack: also unpack everything in the background while the game runs, so later loads find the files ready.</summary>
     public bool PackPrefetch { get; set; } = true;
 
+    /// <summary>The platform the Build button builds for (a .NET runtime identifier such as win-x64). Empty: the machine the editor runs on.</summary>
+    public string Platform { get; set; } = "";
+
     /// <summary>How the game is compiled.</summary>
     public CompilationType Compilation { get; set; } = CompilationType.ReadyToRun;
 
@@ -88,6 +91,10 @@ public sealed class BuildSettings
             Utils.Log.Warn($"Could not save {FileName}: {e.Message}");
         }
     }
+
+    /// <summary>The platform to build for: <see cref="Platform"/> if it is one the editor knows, else this machine's.</summary>
+    public string TargetPlatform() =>
+        GameBuilder.Platforms.Any(p => p.Rid == Platform) ? Platform : GameBuilder.HostPlatform();
 
     /// <summary>The name used for the executable: <see cref="ExeName"/> cleaned up (letters, digits, space, '_', '-', '.'), or GeneratedGame.</summary>
     public string ExecutableName()

@@ -94,6 +94,7 @@ public sealed partial class MapEditor
 
         DrawViewportOverlay();
         DrawBuildWindow();
+        DriveBuildAndExit();
         DrawUiSelection();
         HandlePaletteDrop();
     }

@@ -32,7 +32,7 @@ bool IsEditor = false;
 // frame of a "--frames" run, e.g. to compare a shader change before and after. "--scene Name" starts the compiled
 // game (--generated) in that scene instead of the first one.
 int maxFrames = 0;
-bool noVsync = false, dry = false, noSplash = false;
+bool noVsync = false, dry = false, noSplash = false, buildGame = false;
 var offList = new List<string>();
 string? playSound = null;
 bool noSky = false, noShadow = false, noReflect = false, generated = false, exportDemo = false, demo = false;
@@ -49,7 +49,8 @@ for (int i = 1; i < argv.Length; i++)
 {
     if (argv[i] == "--frames" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int n)) maxFrames = n;
     if (argv[i] == "--novsync") noVsync = true;
-    if (argv[i] == "--nosplash") noSplash = true;   // start without the start-up screen
+    if (argv[i] == "--nosplash") noSplash = true;
+    if (argv[i] == "--build-game") buildGame = true;   // the editor: do what the Build window's Build button does, then close (exit code 1 on failure)   // start without the start-up screen
     if (argv[i] == "--dry") dry = true;   // no rain, to compare speed
     if (argv[i] == "--playsound" && i + 1 < argv.Length) playSound = argv[i + 1];   // smoke-test the sound system
     if (argv[i] == "--off" && i + 1 < argv.Length) offList.Add(argv[i + 1]);   // switch a post effect off by name, to compare speed
@@ -112,6 +113,7 @@ window.Project = chosenProject;
 if (generated && GameGenerator.IsGenerated) GameGenerator.ApplyBuildSettings(window);   // the Build window's settings (splash screen)
 #endif
 if (noSplash) window.Splash.IsActive = false;
+window.BuildGameAndExit = buildGame && IsEditor;
 window.Initialize = w =>
 {
     GamePostProcessing.Setup(w, IsEditor);
@@ -176,7 +178,7 @@ window.Initialize = w =>
     BuildDemoUi(w);   // in the editor too, so the UI tab shows (and Compile keeps) the HUD and the menu
 };
 window.Run();
-return 0;
+return Environment.ExitCode;   // 0, or 1 when --build-game failed
 
 static float[] ParseFloats(string text) =>
     text.Split(',').Select(s => float.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();

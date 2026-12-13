@@ -186,6 +186,9 @@ public sealed class Window : GameWindow
     private bool _splashFirstFrame;
     private SkiaSharp.SKImage? _splashImage;
 
+    /// <summary>The editor builds the game (the Build window's button) as soon as it is open, then closes: <c>--build-game</c>.</summary>
+    public bool BuildGameAndExit { get; set; }
+
     /// <summary>Unpack the asset pack in the background while the game runs (Build window: "Unpack in the background").</summary>
     public bool PackPrefetch { get; set; } = true;
 

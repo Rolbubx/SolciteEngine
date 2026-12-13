@@ -665,15 +665,18 @@ public sealed partial class MapEditor : IDisposable
     // ---- compile ---------------------------------------------------------------------------------
 
     /// <summary>Compiles the scripts, swaps the new versions onto their objects, and writes the generated map.</summary>
-    public void Compile()
+    public void Compile() => TryCompileGame();
+
+    /// <summary>Compile: the scripts, then the game written into generated-game. False if either failed.</summary>
+    public bool TryCompileGame()
     {
-        if (Playing) { Say("Stop playing before compiling.", error: true); return; }
-        if (Paths == null) { Say("Project folder (SolciteEngine.csproj) not found.", error: true); return; }
+        if (Playing) { Say("Stop playing before compiling.", error: true); return false; }
+        if (Paths == null) { Say("Project folder (SolciteEngine.csproj) not found.", error: true); return false; }
 
         if (!CompileScripts(announceSuccess: true))
         {
             Say("Map not written: fix the script errors first.", error: true);
-            return;
+            return false;
         }
 
         try
@@ -689,10 +692,12 @@ public sealed partial class MapEditor : IDisposable
             foreach (var warning in result.Warnings) Say("Warning: " + warning, error: true);
             string game = Path.GetRelativePath(Paths.Root, Paths.GeneratedGame).Replace('\\', '/');
             Say($"Play it: dotnet run --project {game}. Ship it: dotnet publish {game} -c Release -r win-x64 (only the game and the runtime it needs, no editor).");
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Say($"Could not write the map: {e.Message}", error: true);
+            return false;
         }
     }
 

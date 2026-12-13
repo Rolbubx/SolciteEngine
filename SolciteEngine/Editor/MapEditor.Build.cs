@@ -25,6 +25,8 @@ public sealed partial class MapEditor
     };
     private static readonly string[] SplashNames = { "SolciteEngine splash", "My picture (png / jpg)", "None" };
 
+    private readonly GameBuilder _builder = new();
+    private BuildState _reportedBuild = BuildState.Idle;
     private bool _buildOpen;
     private readonly BuildPreview _splashPreview = new(), _iconPreview = new();
     private UiRect _splashBox, _iconBox;   // where the pictures are drawn: an image dropped there goes to that setting
@@ -53,6 +55,25 @@ public sealed partial class MapEditor
 
     private void ToggleBuildWindow() => _buildOpen = !_buildOpen;
 
+    private bool _buildAndExitStarted;
+
+    /// <summary>--build-game: build once the editor is up, wait for the build and close with its result as the exit code.</summary>
+    private void DriveBuildAndExit()
+    {
+        if (!_window.BuildGameAndExit) return;
+        if (!_buildAndExitStarted)
+        {
+            _buildAndExitStarted = true;
+            BuildGame();
+            if (!_builder.IsRunning) { Environment.ExitCode = 1; _window.Close(); }   // it could not even start
+            return;
+        }
+        if (_builder.IsRunning) return;
+        foreach (var line in _builder.LastLines(_builder.State == BuildState.Succeeded ? 1 : 30)) Log.Info(line);
+        Environment.ExitCode = _builder.State == BuildState.Succeeded ? 0 : 1;
+        _window.Close();
+    }
+
     private void DrawBuildWindow()
     {
         if (!_buildOpen) return;
@@ -65,6 +86,8 @@ public sealed partial class MapEditor
         }
 
         bool changed = false;
+
+        DrawBuildGameSection(ref changed);
 
         g.SeparatorText("Compilation");
         int type = (int)Build.Compilation;
@@ -136,14 +159,101 @@ public sealed partial class MapEditor
         else
             g.TextWrapped("The engine's logo, a status line and a progress bar (2 seconds).", dim: true);
 
-        g.Spacing(6f);
-        g.TextWrapped("These settings are written into the game by Compile (build.json in the project folder). Then publish it with: " +
-                      "dotnet publish generated-game -c Release -r win-x64", dim: true);
         g.Spacing(4f);
         if (g.Button("Close")) _buildOpen = false;
         g.End();
 
         if (changed) Build.Save(Paths);
+    }
+
+    /// <summary>The Build button: Compile, then <c>dotnet publish</c> for the chosen platform, with its output shown as it comes.</summary>
+    private void DrawBuildGameSection(ref bool changed)
+    {
+        var g = G;
+        g.SeparatorText("Build the game");
+
+        string current = Build.TargetPlatform();
+        int platform = Math.Max(0, Array.FindIndex(GameBuilder.Platforms, p => p.Rid == current));
+        if (g.Combo("Platform", ref platform, GameBuilder.Platforms.Select(p => p.Name).ToArray()))
+        {
+            Build.Platform = GameBuilder.Platforms[platform].Rid;
+            changed = true;
+        }
+
+        if (_builder.IsRunning)
+        {
+            if (g.Button("Cancel", 0f, ButtonStyle.Danger)) _builder.Cancel();
+            g.TextWrapped($"Building for {Build.TargetPlatform()}... {_builder.Elapsed.TotalSeconds:0} s", dim: true);
+        }
+        else
+        {
+            if (g.Button("Build game", 0f, ButtonStyle.Primary)) BuildGame();
+            g.Tooltip("Compile, then publish the game for the chosen platform into the project's builds folder.");
+            if (_builder.State == BuildState.Succeeded)
+            {
+                g.SameLine();
+                if (g.Button("Open folder")) GameBuilder.OpenFolder(_builder.OutputFolder);
+            }
+        }
+
+        // Say once, in the editor's output, how a build ended.
+        if (_builder.State != _reportedBuild && !_builder.IsRunning)
+        {
+            _reportedBuild = _builder.State;
+            switch (_builder.State)
+            {
+                case BuildState.Succeeded:
+                    Say($"Game built in {_builder.Elapsed.TotalSeconds:0} s: {_builder.OutputFolder}");
+                    break;
+                case BuildState.Cancelled:
+                    Say("Build cancelled.");
+                    break;
+                case BuildState.Failed:
+                    Say($"Build failed (exit code {_builder.ExitCode}). {_builder.Hint}", error: true);
+                    break;
+            }
+        }
+        else if (_builder.IsRunning) _reportedBuild = BuildState.Running;
+
+        if (_builder.State is BuildState.Succeeded)
+            g.TextWrapped($"Done in {_builder.Elapsed.TotalSeconds:0} s: {_builder.OutputFolder}", dim: true);
+        else if (_builder.State is BuildState.Failed or BuildState.Cancelled)
+            g.TextStatus(_builder.State == BuildState.Cancelled ? "Build cancelled." : "Build failed.", error: _builder.State == BuildState.Failed);
+        if (_builder.Hint != null) g.TextWrapped(_builder.Hint, dim: true);
+
+        if (_builder.State != BuildState.Idle)
+            foreach (var line in _builder.LastLines(_builder.State == BuildState.Failed ? 8 : 3))
+                g.TextWrapped(line.Length > 70 ? line[..70] + "..." : line.Trim(), dim: true);
+    }
+
+    /// <summary>Compile, then publish the generated game for the chosen platform into <c>builds/</c> in the project.</summary>
+    public void BuildGame()
+    {
+        if (_builder.IsRunning) return;
+        if (Paths == null) { Say("Open a project first.", error: true); return; }
+        if (Paths.EngineProject == null)
+        {
+            Say("The SolciteEngine sources (SolciteEngine.csproj) were not found: the game is built against them.", error: true);
+            return;
+        }
+        if (!TryCompileGame()) return;
+
+        string rid = Build.TargetPlatform();
+        string root = Path.GetFullPath(Path.Combine(Paths.Root, "builds"));
+        string output = Path.Combine(root, $"{Build.ExecutableName()}-{rid}");
+        try
+        {
+            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);   // nothing of an older build stays behind
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Say($"Cannot clear {output}: {e.Message}. Close the game if it is running.", error: true);
+            return;
+        }
+
+        Say($"Building {Build.ExecutableName()} for {rid} ({Build.Compilation})...");
+        _reportedBuild = BuildState.Running;
+        _builder.Start(GameBuilder.PublishCommand(Path.Combine(Paths.GeneratedGame, "GeneratedGame.csproj"), rid, output), output);
     }
 
     private void DrawBuildPicture(BuildPreview preview, string? file, float height, out UiRect box)

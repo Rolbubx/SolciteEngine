@@ -6,3 +6,4 @@ obj/
 SolciteEngine/Build/
 test-results/
 out/
+builds/
