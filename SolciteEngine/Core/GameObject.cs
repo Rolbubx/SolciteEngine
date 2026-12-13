@@ -556,6 +556,25 @@ public sealed class GameObject
         if (wire && !forceWireframe) GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
     }
 
+    /// <summary>Flat-colour draw for the basic view. Returns the next colour number.</summary>
+    public int DrawBasic(Shader shader, int colorIndex)
+    {
+        if (!Visible || !Enabled || IsDestroyed) return colorIndex;
+        shader.SetMatrix4("uModel", Transform.WorldMatrix);
+        if (CullFace) GL.Enable(EnableCap.CullFace);
+        else GL.Disable(EnableCap.CullFace);
+        foreach (var part in _model.Parts)
+        {
+            // Golden-ratio hues: neighbouring numbers get clearly different colours
+            float hue = colorIndex++ * 0.618034f % 1f;
+            var color = Color4.FromHsv(new Vector4(hue, 0.45f, 0.85f, 1f));
+            shader.SetVector3("uFlatColor", new Vector3(color.R, color.G, color.B));
+            shader.SetSkinning(part.Mesh.Skin != null ? Animator : null);
+            part.Mesh.Draw();
+        }
+        return colorIndex;
+    }
+
     /// <summary>Depth-only draw used by the shadow pass.</summary>
     public void DrawShadow(Shader depthShader)
     {
@@ -597,8 +616,8 @@ public sealed class GameObject
         BindMap(shader, normal, TextureUnit.Texture2, "uHasNormal");
     }
 
-    // Opaque surfaces are cut at half opacity. Blended ones only lose the fully clear pixels, so soft alpha still fades.
-    private float AlphaCutoff(Material part) => Material.IsTransparent || part.IsTransparent ? 0.01f : 0.5f;
+    // Opaque surfaces only lose pixels that are almost fully clear. Blended ones only lose the fully clear pixels, so soft alpha still fades.
+    private float AlphaCutoff(Material part) => Material.IsTransparent || part.IsTransparent ? 0.01f : 0.1f;
 
     private static void BindMap(Shader shader, Texture? texture, TextureUnit unit, string flag)
     {

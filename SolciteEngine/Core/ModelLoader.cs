@@ -117,6 +117,8 @@ internal static unsafe class ModelLoader
             {
                 AiMesh* aiMesh = scene->MMeshes[i];
                 var material = BuildMaterial(context, scene->MMaterials[aiMesh->MMaterialIndex]);
+                if (path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase))
+                    material.Color = LinearToSrgb(material.Color);
                 string name = aiMesh->MName.AsString;
                 parts.Add(new ModelPart(mesh, material, string.IsNullOrEmpty(name) ? $"mesh{i}" : name));
             }
@@ -416,6 +418,15 @@ internal static unsafe class ModelLoader
     }
 
     // ---- materials -------------------------------------------------------------------------------
+
+    // glTF colour factors are linear; Material.Color is sRGB (the renderer converts it to linear). Without this
+    // a factor below 1 darkens twice (0.33 became 0.09).
+    private static Color4 LinearToSrgb(Color4 c)
+    {
+        static float S(float x) => x <= 0.0031308f ? x * 12.92f : 1.055f * MathF.Pow(x, 1f / 2.4f) - 0.055f;
+        return new Color4(S(c.R), S(c.G), S(c.B), c.A);
+    }
+
 
     private static Material BuildMaterial(Context ctx, AiMaterial* m)
     {

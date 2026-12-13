@@ -429,6 +429,12 @@ public sealed class Window : GameWindow
             case Keys.F5:
                 ReloadShaders();
                 break;
+            case Keys.F6:   // next debug view, Shift+F6 the previous one
+                int views = Enum.GetValues<DebugView>().Length;
+                int step = e.Shift ? views - 1 : 1;
+                Renderer.View = (DebugView)(((int)Renderer.View + step) % views);
+                Log.Info($"View: {Renderer.View}");
+                break;
         }
 
         Editor?.OnKeyDown(e.Key);

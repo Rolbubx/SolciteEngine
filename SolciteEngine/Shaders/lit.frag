@@ -32,6 +32,7 @@ uniform bool uShadowsEnabled;
 uniform float uShadowBias;
 uniform sampler2D uShadowMap;
 uniform vec4 uHighlight; // a > 0: flat colour override (selection outline)
+uniform int uDebugView;  // 0 = final picture, else one of the DebugView values
 
 uniform float uFogDensity;   // per metre
 uniform vec3 uFogColor;
@@ -319,6 +320,16 @@ void main()
     {
         vec4 texel = texture(uDiffuseMap, fs.uv);
         if (texel.a < uAlphaCutoff) discard;
+        // Edge of a cutout: the colour is blended with that of the see-through pixels (often dark, which draws an
+        // outline). Keep the shape, but take the colour a few texels further inside the opaque area.
+        if (uAlphaCutoff > 0.05 && texel.a < 0.98)
+        {
+            vec2 px = 1.0 / vec2(textureSize(uDiffuseMap, 0));
+            vec2 inward = vec2(texture(uDiffuseMap, fs.uv + vec2(px.x, 0.0)).a - texture(uDiffuseMap, fs.uv - vec2(px.x, 0.0)).a,
+                               texture(uDiffuseMap, fs.uv + vec2(0.0, px.y)).a - texture(uDiffuseMap, fs.uv - vec2(0.0, px.y)).a);
+            if (dot(inward, inward) > 1e-6)
+                texel.rgb = texture(uDiffuseMap, fs.uv + normalize(inward) * px * 3.0).rgb;
+        }
         base *= texel;
     }
 
@@ -330,7 +341,7 @@ void main()
 
     if (uUnlit)
     {
-        FragColor = base;
+        FragColor = uDebugView > 0 ? vec4(pow(base.rgb, vec3(1.0 / 2.2)), base.a) : base;
         return;
     }
 
@@ -355,6 +366,8 @@ void main()
     float userAlpha = 1.0;   // below 0.5 a custom shader cuts the pixel away
     //@USER_CALL@
     specColor *= userSpec;
+    if (uDebugView == 6) { albedo = vec3(0.5); specColor = vec3(0.0); userEmission = vec3(0.0); }
+    float debugShadow = 0.0;
 
     // Wet surfaces: darker, glossier, with rippling puddles on flat ground
     float puddle = 0.0, puddleDepth = 0.0, wetAmt = 0.0, shin = userShin;
@@ -393,7 +406,10 @@ void main()
         specColor *= 1.0 + 2.5 * shoreWet;
     }
 
-    vec3 result = uAmbient * albedo;
+    // Foliage: a texture with holes in it (its smallest mip is the average opacity) lets light through its leaves
+    bool foliage = uHasDiffuse && textureLod(uDiffuseMap, vec2(0.5), 16.0).a < 0.9;
+
+    vec3 result = uAmbient * albedo * (foliage ? 2.2 : 1.0);
 
     if (uHasDirLight)
     {
@@ -401,7 +417,10 @@ void main()
         float shadow = (uShadowsEnabled && uReceiveShadow && uCloudStorm < 0.97) ? shadowFactor(n, l) * (1.0 - uCloudStorm) : 0.0;   // no hard shadows under an overcast sky
         float sunSpec = pow(1.0 - uCloudStorm, 2.0);   // an overcast sky leaves no sun glints
         float clouds = uCloudShadows ? cloudShadowFactor(fs.worldPos, l) : 1.0;
+        debugShadow = 1.0 - (1.0 - shadow) * clouds;
         result += (1.0 - shadow) * clouds * blinnPhong(n, v, l, uDirLight.color, albedo, specColor, shin, sunSpec);
+        // Sun through and between the leaves: both sides get some, even inside the crown's own shadow
+        if (foliage) result += clouds * uDirLight.color * albedo * 0.45 * mix(1.0, 0.5, shadow);
         result += (1.0 - shadow) * clouds * uDirLight.color * albedo * max(dot(n, l), 0.0) * causticLight(fs.worldPos);
     }
 
@@ -444,6 +463,19 @@ void main()
         float film = mix(0.55, 1.0, smoothstep(0.0, 0.35, puddleDepth));
         result = mix(result, skyRefl, clamp(fresnel * puddle * film, 0.0, 1.0));
         result += skyRefl * fresnel * wetAmt * 0.25;
+    }
+
+    if (uDebugView > 0)
+    {
+        vec3 c = vec3(0.75);   // 2: wireframe
+        if (uDebugView == 1) c = vec3(0.15 + 0.65 * abs(dot(normalize(fs.normal), normalize(uViewPos - fs.worldPos))));
+        else if (uDebugView == 3) c = pow(base.rgb, vec3(1.0 / 2.2));
+        else if (uDebugView == 4) c = n * 0.5 + 0.5;
+        else if (uDebugView == 5) c = vec3(log(1.0 + length(uViewPos - fs.worldPos)) / log(501.0));
+        else if (uDebugView == 6) c = pow(result / (1.0 + result), vec3(1.0 / 2.2));
+        else if (uDebugView == 7) c = vec3(1.0 - debugShadow);
+        FragColor = vec4(c, base.a);
+        return;
     }
 
     if (uFogDensity > 0.0)

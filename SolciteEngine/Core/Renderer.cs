@@ -97,6 +97,9 @@ public sealed class Renderer : IDisposable
 
     public Color4 ClearColor { get; set; } = new(0.08f, 0.09f, 0.11f, 1f);
     public bool Wireframe { get; set; }
+
+    /// <summary>Show one ingredient of the picture instead of the finished frame. Sky, water, grass and post effects are left out.</summary>
+    public DebugView View { get; set; }
     public bool SkyboxEnabled { get; set; } = true;
     public bool ShadowsEnabled { get; set; } = true;
     public int MsaaSamples { get; private set; }
@@ -132,6 +135,7 @@ public sealed class Renderer : IDisposable
         Custom = new ShaderLibrary(shaderDirectory);
         Sky = Load(shaderDirectory, "sky");
         Depth = Load(shaderDirectory, "depth");
+        Basic = new Shader(Path.Combine(shaderDirectory, "depth.vert"), Path.Combine(shaderDirectory, "basic.frag"));
         PostShader = Load(shaderDirectory, "post");
         WaterShader = Load(shaderDirectory, "water");
         GrassShader = Load(shaderDirectory, "grass");
@@ -156,6 +160,7 @@ public sealed class Renderer : IDisposable
             yield return Lit;
             yield return Sky;
             yield return Depth;
+            yield return Basic;
             yield return PostShader;
             yield return WaterShader;
             yield return GrassShader;
@@ -221,13 +226,14 @@ public sealed class Renderer : IDisposable
         Classify(camera);
         if (OcclusionCulling) _occlusion.BeginFrame();
 
-        bool shadows = ShadowsEnabled && scene.Sun is { CastShadow: true, IsEmitting: true };
+        bool basic = View == DebugView.Basic;   // one pass: no shadow map, no reflections
+        bool shadows = !basic && ShadowsEnabled && scene.Sun is { CastShadow: true, IsEmitting: true };
         if (shadows) RenderShadowPass(scene.Sun!);
 
         // Water is hidden from below (there is no underwater view).
         _activeWaters.Clear();
         foreach (var water in scene.Waters)
-            if (water.Enabled && camera.Position.Y > water.Level + 0.02f &&
+            if (!basic && water.Enabled && camera.Position.Y > water.Level + 0.02f &&
                 (!FrustumCulling || water.ReachHorizon || new Frustum(camera.ViewMatrix * camera.ProjectionMatrix).Intersects(water.Bounds)))
                 _activeWaters.Add(water);   // a lake out of view needs no reflection pass either
         foreach (var water in _activeWaters)
@@ -235,7 +241,7 @@ public sealed class Renderer : IDisposable
 
         // Puddles on the ground mirror the world too (one extra pass, only while the ground is wet).
         _puddleReady = false;
-        if (scene.Wetness > 0.05f && ReflectionsEnabled && Quality < 2)
+        if (!basic && scene.Wetness > 0.05f && ReflectionsEnabled && Quality < 2)
         {
             _puddleBuffer ??= Framebuffer.CreateColor((int)(_width * PuddleScale * (Quality == 0 ? 1f : 0.7f)), (int)(_height * PuddleScale * (Quality == 0 ? 1f : 0.7f)), 0, true, DepthMode.Renderbuffer);
             _puddleBuffer.Resize((int)(_width * PuddleScale * (Quality == 0 ? 1f : 0.7f)), (int)(_height * PuddleScale * (Quality == 0 ? 1f : 0.7f)));
@@ -244,6 +250,8 @@ public sealed class Renderer : IDisposable
         }
 
         var clear = MathUtil.ToLinear(ClearColor);
+        bool debug = View != DebugView.Final;
+        bool lines = Wireframe || View == DebugView.Wireframe;
         _sceneBuffer.Bind();
         GL.ClearColor(clear.X, clear.Y, clear.Z, 1f);
         GL.DepthMask(true);
@@ -251,7 +259,7 @@ public sealed class Renderer : IDisposable
         GL.Enable(EnableCap.DepthTest);
         GL.DepthFunc(DepthFunction.Less);
         GL.Disable(EnableCap.Blend);
-        SetPolygonMode(Wireframe);
+        SetPolygonMode(lines);
 
         ObjectsDrawn = 0;
         DrawCalls = 0;
@@ -260,10 +268,16 @@ public sealed class Renderer : IDisposable
         SetFrameUniforms(scene, camera.ViewMatrix, camera.ProjectionMatrix, camera.Position, shadows,
             new Vector4(0f, 0f, 0f, 1f));
 
+        if (View == DebugView.Basic)
+        {
+            DrawBasic(camera);
+        }
+        else
+        {
         // Opaque objects front to back (the depth test then skips hidden pixels early), minus those the occlusion
         // queries found hidden; then new queries against the depth just drawn, answered on a later frame.
         ObjectsOccluded = 0;
-        bool occlusion = OcclusionCulling && !Wireframe;
+        bool occlusion = OcclusionCulling && !lines;
         foreach (var obj in _opaque)
         {
             if (occlusion && _occlusion.IsHidden(obj, camera.Position, camera.Near))
@@ -280,22 +294,22 @@ public sealed class Renderer : IDisposable
         }
 
         // Grass after the occlusion tests (blades must not hide objects from them), before the sky.
-        if (scene.Grass is { Enabled: true } grass) DrawGrass(grass, scene, camera, shadows);
+        if (!debug && scene.Grass is { Enabled: true } grass) DrawGrass(grass, scene, camera, shadows);
 
         // After opaque and before transparent objects, so blended surfaces show the sky behind them.
-        if (SkyboxEnabled && scene.Skybox != null)
+        if (!debug && SkyboxEnabled && scene.Skybox != null)
         {
             SetPolygonMode(false);
             var skyProgram = SkyProgram(scene, camera.Position);
             SetFogUniforms(skyProgram, scene);
             SetSeaUniforms(scene, camera, skyProgram);
             scene.Skybox.Draw(camera, skyProgram, scene.Sun);
-            SetPolygonMode(Wireframe);
+            SetPolygonMode(lines);
             Lit.Use();
         }
 
         // Water refracts what is already drawn, so it goes after opaque objects and sky.
-        if (_activeWaters.Count > 0) DrawWaters(scene, camera);
+        if (!debug && _activeWaters.Count > 0) DrawWaters(scene, camera);
 
         if (_transparent.Count > 0)
         {
@@ -307,6 +321,8 @@ public sealed class Renderer : IDisposable
             GL.Disable(EnableCap.Blend);
         }
 
+        }
+
         DrawHighlight(camera);
         DrawOverlay(camera);
         SetPolygonMode(false);
@@ -315,10 +331,29 @@ public sealed class Renderer : IDisposable
         var resolved = _resolveBuffer ?? _sceneBuffer;
         if (_resolveBuffer != null) _sceneBuffer.BlitColorTo(_resolveBuffer);
 
+        Post.Raw = debug;
         Post.Quality = Quality;
         Post.ShadowTexture = shadows ? Shadow.DepthTexture : 0;
         Post.ShadowMatrix = Shadow.LightSpaceMatrix;
         Post.Render(PostShader, resolved.ColorTexture, resolved.DepthTexture, camera, scene, _width, _height, OutputOffset);
+    }
+
+    private Shader Basic { get; }
+
+    /// <summary>The basic view: every visible mesh once, in a flat colour of its own.</summary>
+    private void DrawBasic(Camera camera)
+    {
+        Basic.Use();
+        Basic.SetMatrix4("uLightSpace", camera.ViewMatrix * camera.ProjectionMatrix);   // depth.vert's view-projection
+        int index = 0;
+        foreach (var list in new[] { _opaque, _transparent })
+        foreach (var obj in list)
+        {
+            index = obj.DrawBasic(Basic, index);
+            ObjectsDrawn++;
+            DrawCalls += obj.Model.Parts.Count;
+        }
+        Lit.Use();   // the selection outline and the overlays draw with the lit shader
     }
 
     // ---- water -----------------------------------------------------------------------------------
@@ -812,6 +847,7 @@ public sealed class Renderer : IDisposable
         shader.SetVector4("uClipPlane", clipPlane);
         shader.SetVector3("uAmbient", MathUtil.ToLinear(scene.AmbientColor) * scene.AmbientIntensity * scene.AmbientDim);
         shader.SetVector4("uHighlight", Vector4.Zero);
+        shader.SetInt("uDebugView", (int)View);
 
         shader.SetInt("uDiffuseMap", 0);
         shader.SetInt("uSpecularMap", 1);

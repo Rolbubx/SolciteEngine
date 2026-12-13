@@ -155,6 +155,24 @@ public sealed partial class MapEditor
         g.Tooltip("Snap moves, rotations and scales to the steps set in Settings.");
 
         g.SameLine();
+        var renderer = _window.Renderer;
+        if (g.IconTextButton(IconKind.Eye, renderer.View == Core.DebugView.Final ? "View" : renderer.View.ToString(), 120f))
+            g.TogglePopup("##debugview", g.LastItemRect);
+        g.Tooltip("Debug view: choose what to render (F6 / Shift+F6 to cycle).");
+        if (g.BeginPopup("##debugview", 160f, 260f))
+        {
+            foreach (var view in Enum.GetValues<Core.DebugView>())
+            {
+                if (g.Selectable(view.ToString(), view == renderer.View))
+                {
+                    renderer.View = view;
+                    g.CloseCurrentPopup();
+                }
+            }
+            g.EndPopup();
+        }
+
+        g.SameLine();
         if (g.IconButton(IconKind.Folder, "projects") || WantsMenu("projects")) g.TogglePopup("##projects", g.LastItemRect);
         g.Tooltip(Paths != null ? $"Project: {Paths.Name}" : "Projects");
         _projectsAnchor = g.LastItemRect;

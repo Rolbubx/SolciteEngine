@@ -124,6 +124,9 @@ public sealed class PostProcess : IDisposable
     // ---- frame -----------------------------------------------------------------------------------
 
     /// <summary>Runs the whole chain and leaves the result in the window's framebuffer.</summary>
+    /// <summary>Show the scene's values as they are: no effects, no tone mapping (debug views).</summary>
+    public bool Raw { get; set; }
+
     public void Render(Shader toneMapShader, int sceneTexture, int depthTexture, Camera camera, Scene scene,
         int width, int height, Vector2i outputOffset = default)
     {
@@ -145,6 +148,14 @@ public sealed class PostProcess : IDisposable
         GL.Disable(EnableCap.CullFace);
         GL.Disable(EnableCap.Blend);
         GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+
+        if (Raw)
+        {
+            _context.Output = null;
+            Framebuffer.BindDefault(outputOffset.X, outputOffset.Y, width, height);
+            DrawToneMap(toneMapShader, sceneTexture);
+            return;
+        }
 
         _hdrRun.Clear();
         _ldrRun.Clear();
@@ -212,7 +223,7 @@ public sealed class PostProcess : IDisposable
     {
         shader.Use();
         shader.SetInt("uScene", 0);
-        shader.SetBool("uEnabled", Enabled);
+        shader.SetBool("uEnabled", Enabled && !Raw);
         shader.SetFloat("uExposure", Exposure);
         shader.SetFloat("uGamma", Gamma);
         shader.SetInt("uToneMap", (int)ToneMap);
