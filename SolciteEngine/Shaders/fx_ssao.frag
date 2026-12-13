@@ -1,7 +1,7 @@
+// Pass 1 of 3: the raw (noisy) occlusion, 1 = open, 0 = fully occluded. Blurred by fx_ssao_blur, applied by fx_ssao_apply.
 in vec2 vUV;
 out vec4 FragColor;
 
-uniform sampler2D uInput;
 uniform sampler2D uDepth;
 uniform vec2 uTexel;
 uniform mat4 uViewProj;
@@ -36,14 +36,13 @@ float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00
 
 void main()
 {
-    vec3 color = texture(uInput, vUV).rgb;
     float depth = texture(uDepth, vUV).r;
-    if (depth >= 0.99999) { FragColor = vec4(color, 1.0); return; }   // sky
+    if (depth >= 0.99999) { FragColor = vec4(1.0); return; }   // sky
 
     vec3 p = worldPos(vUV, depth);
     float dist = length(p - uCameraPos);
     float fade = 1.0 - smoothstep(uFadeStart, max(uFadeEnd, uFadeStart + 0.01), dist);
-    if (fade <= 0.0) { FragColor = vec4(color, 1.0); return; }
+    if (fade <= 0.0) { FragColor = vec4(1.0); return; }
 
     // Normal from the depth: take the neighbour on each axis that is closer in depth (so edges do not bend it)
     vec3 pr = positionAt(vUV + vec2(uTexel.x, 0)), pl = positionAt(vUV - vec2(uTexel.x, 0));
@@ -90,5 +89,5 @@ void main()
 
     float ao = 1.0 - clamp(occlusion / float(SAMPLES) * uIntensity, 0.0, 1.0);
     ao = mix(1.0, pow(ao, uPower), fade);
-    FragColor = vec4(color * ao, 1.0);
+    FragColor = vec4(ao, ao, ao, 1.0);
 }

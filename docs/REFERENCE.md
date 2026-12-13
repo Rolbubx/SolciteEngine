@@ -819,7 +819,7 @@ post.Remove(someEffect);
 |---|---|---|
 | `BloomEffect` | HDR | threshold, soft knee, intensity, radius, iterations |
 | `DepthOfFieldEffect` | HDR | scene depth; `FocusDistance` or `FocusTarget`, `FocusRange`, `MaxBlur` |
-| `SsaoEffect` | HDR | `Radius Intensity Power Bias FadeStart FadeEnd` (ambient occlusion from the depth buffer; runs before fog) |
+| `SsaoEffect` | HDR | `Radius Intensity Power Bias FadeStart FadeEnd Blur BlurSharpness` (ambient occlusion from the depth buffer, depth-aware blur; runs before fog) |
 | `SunRaysEffect` | HDR | volumetric shafts in the air (the sun's shadow map + the clouds), seen in every direction; plus the glare around the sun while it is on screen |
 | `ChromaticAberrationEffect` | HDR | `Strength` |
 | `ColorCorrectionEffect` | LDR | `Exposure Temperature Tint HueShift Saturation Vibrance Contrast Brightness Lift Gamma Gain` (all neutral by default) |
