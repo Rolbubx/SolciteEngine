@@ -190,7 +190,43 @@ internal static unsafe class ModelLoader
             // OBJ files often store bump maps under "Height"
             NormalMap = LoadTexture(ctx, m, TextureType.Normals, srgb: false)
                         ?? LoadTexture(ctx, m, TextureType.Height, srgb: false),
+            // glTF packs occlusion / roughness / metallic in one image (older Assimp files it under "Unknown")
+            MetallicRoughnessMap = LoadTexture(ctx, m, TextureType.Metalness, srgb: false)
+                                   ?? LoadTexture(ctx, m, TextureType.DiffuseRoughness, srgb: false)
+                                   ?? LoadTexture(ctx, m, TextureType.Unknown, srgb: false),
+            OcclusionMap = LoadTexture(ctx, m, TextureType.AmbientOcclusion, srgb: false)
+                           ?? LoadTexture(ctx, m, TextureType.Lightmap, srgb: false),
+            EmissiveMap = LoadTexture(ctx, m, TextureType.Emissive, srgb: true)
+                          ?? LoadTexture(ctx, m, TextureType.EmissionColor, srgb: true),
         };
+
+        // PBR factors (glTF); without them a metallic-roughness image alone means "use the image as it is"
+        float factor = 0;
+        uint count = 1;
+        if (assimp.GetMaterialFloatArray(m, "$mat.metallicFactor", 0, 0, &factor, &count) == Return.Success)
+            material.Metallic = Math.Clamp(factor, 0f, 1f);
+        count = 1;
+        if (assimp.GetMaterialFloatArray(m, "$mat.roughnessFactor", 0, 0, &factor, &count) == Return.Success)
+            material.Roughness = Math.Clamp(factor, 0f, 1f);
+        if (material.MetallicRoughnessMap != null)
+        {
+            if (material.Metallic < 0f) material.Metallic = 1f;
+            if (material.Roughness < 0f) material.Roughness = 1f;
+        }
+
+        System.Numerics.Vector4 emissive;
+        if (assimp.GetMaterialColor(m, "$clr.emissive", 0, 0, &emissive) == Return.Success)
+        {
+            material.Emissive = new Color4(emissive.X, emissive.Y, emissive.Z, 1f);
+            if (material.EmissiveMap != null && emissive.X + emissive.Y + emissive.Z < 0.03f) material.Emissive = Color4.White;
+        }
+        else if (material.EmissiveMap != null)
+        {
+            material.Emissive = Color4.White;
+        }
+        count = 1;
+        if (assimp.GetMaterialFloatArray(m, "$mat.emissiveIntensity", 0, 0, &factor, &count) == Return.Success && factor > 0f)
+            material.EmissiveIntensity = factor;
 
         System.Numerics.Vector4 color;
         if (assimp.GetMaterialColor(m, Assimp.MaterialColorDiffuseBase, 0, 0, &color) == Return.Success ||
@@ -222,6 +258,9 @@ internal static unsafe class ModelLoader
     {
         (TextureType.Diffuse, true), (TextureType.BaseColor, true), (TextureType.Specular, false),
         (TextureType.Normals, false), (TextureType.Height, false),
+        (TextureType.Metalness, false), (TextureType.DiffuseRoughness, false), (TextureType.Unknown, false),
+        (TextureType.AmbientOcclusion, false), (TextureType.Lightmap, false),
+        (TextureType.Emissive, true), (TextureType.EmissionColor, true),
     };
 
     /// <summary>The texture of a material slot, decoded and uploaded earlier (null if the slot is empty or failed).</summary>

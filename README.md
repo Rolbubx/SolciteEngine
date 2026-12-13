@@ -13,6 +13,7 @@ it in C#, and ship a game that contains only the runtime it needs.
   lights, FFT ocean water with reflections, instanced grass, rain, volumetric fog, MSAA, frustum and occlusion culling.
 - **Post-processing**: SSAO, bloom, depth of field, sun shafts, FXAA, vignette, chromatic aberration, film grain, colour grading, and
   your own effects and screen shaders.
+- **Materials**: metallic-roughness PBR (GGX, Fresnel) with glTF maps (metallic-roughness, occlusion, emissive), normal maps.
 - **Assets**: FBX, glTF/GLB, OBJ and DAE models (Assimp), PNG/JPG textures, WAV/MP3/OGG audio.
 - **Gameplay**: scene graph, collisions (`MoveAndSlide`, BVH mesh collision), scripting API, positional audio, a game
   UI system.

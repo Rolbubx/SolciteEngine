@@ -621,6 +621,25 @@ Properties: `Name Id Tag Enabled Visible Parent Children`, `Position X Y Z`, `Ro
 Methods: `SetPosition Translate Rotate RotateX/Y/Z SetScale LookAt AddChild RemoveChild Clone DistanceTo
 Intersects SetTexture SetMaterial SetColor Destroy Update Draw`.
 
+### Materials (PBR)
+
+`obj.Material` is a metallic-roughness (PBR) material: lights use a Cook-Torrance GGX specular lobe, and the sky's
+light (image-based lighting) is reflected on top.
+
+| Property | Meaning |
+|---|---|
+| `Metallic` | 0 = plastic, wood, stone; 1 = bare metal (tinted reflections, no diffuse). `-1` (default) = not set: the model's value, or 0 |
+| `Roughness` | 0 = mirror, 1 = matt. `-1` (default) = not set: the model's value, or derived from `Shininess`, so older scenes look the same |
+| `Emissive`, `EmissiveIntensity` | light the surface gives off itself; above 1 it glows through the bloom |
+| `SpecularStrength` | reflectance of non-metals (0.5 = the usual 4%) |
+| `MetallicRoughnessMap` | glTF layout: green = roughness, blue = metallic (multiplied with the two values above) |
+| `OcclusionMap` | red = ambient occlusion; dims the sky light in crevices (for glTF this is usually the same image as the metallic-roughness map) |
+| `EmissiveMap` | colour of the glow |
+
+glTF/GLB models bring their own factors and maps; the inspector's Material section edits the object-level values, which
+override the model's. `obj.Material.Metallic = 1f; obj.Material.Roughness = 0.25f;` makes a polished metal.
+Separate roughness-only or metalness-only images (FBX/OBJ) are not read yet.
+
 ### Key callbacks
 
 Any object can react to the keyboard. The callbacks are properties that can be null (the default); when set they are

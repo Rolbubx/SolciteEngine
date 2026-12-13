@@ -70,6 +70,17 @@ uniform sampler2D uDiffuseMap;
 uniform sampler2D uSpecularMap;
 uniform sampler2D uNormalMap;
 
+// PBR
+uniform float uMetallic;
+uniform float uRoughness;
+uniform vec3 uEmissive;
+uniform bool uHasMR;
+uniform bool uHasAO;
+uniform bool uHasEmissive;
+uniform sampler2D uMRMap;        // g = roughness, b = metallic
+uniform sampler2D uAoMap;        // r = occlusion
+uniform sampler2D uEmissiveMap;
+
 
 // Same basis as SkyHarmonics.Basis on the CPU
 void shBasis(vec3 d, out float y[9])
@@ -253,13 +264,28 @@ vec2 rainRipples(vec2 p, float t, float rate)
     return slope * 0.7;
 }
 
-// shin = shininess of the (possibly wet) surface; a sharper highlight is scaled up so it keeps its energy
-vec3 blinnPhong(vec3 n, vec3 v, vec3 l, vec3 lightColor, vec3 albedo, vec3 specColor, float shin, float specFade)
+// Cook-Torrance: GGX distribution, Smith visibility, Schlick Fresnel. The light colours of this engine already include
+// the 1/pi of the diffuse term, so the specular lobe is scaled by pi to match.
+vec3 pbrLight(vec3 n, vec3 v, vec3 l, vec3 lightColor, vec3 diffuseColor, vec3 f0, float rough, float specFade)
 {
-    float diff = max(dot(n, l), 0.0);
+    float nl = max(dot(n, l), 0.0);
+    if (nl <= 0.0) return vec3(0.0);
     vec3 h = normalize(l + v);
-    float spec = diff > 0.0 ? pow(max(dot(n, h), 0.0), shin) * min((shin + 8.0) / (uShininess + 8.0), 4.0) * specFade : 0.0;
-    return lightColor * (albedo * diff + specColor * spec);
+    float nh = max(dot(n, h), 0.0);
+    float nv = max(dot(n, v), 1e-3);
+    float vh = max(dot(v, h), 0.0);
+
+    float a = max(rough * rough, 0.0025);
+    float a2 = a * a;
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * d * d);
+
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    float G = (nl / (nl * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
+
+    vec3 F = f0 + (vec3(1.0) - f0) * pow(1.0 - vh, 5.0);
+    vec3 spec = 3.14159265 * D * G * F / (4.0 * nv) * specFade;
+    return lightColor * (diffuseColor * nl + spec);
 }
 
 float rangeAttenuation(float dist, float range)
@@ -421,7 +447,17 @@ void main()
         specColor *= 1.0 + 2.5 * shoreWet;
     }
 
-    vec3 result = (uIbl ? shLight(n, vec3(1.0, 0.6666667, 0.25)) * uIblDiffuse : uAmbient) * albedo;
+    // PBR inputs: metallic and roughness (scaled by the glTF map), reflectance at normal incidence, occlusion
+    vec4 mr = uHasMR ? texture(uMRMap, fs.uv) : vec4(1.0);
+    float metallic = clamp(uMetallic * mr.b, 0.0, 1.0);
+    float rough = clamp(uRoughness * mr.g, 0.0, 1.0);
+    rough *= sqrt((userShin + 2.0) / (shin + 2.0));   // wet surfaces get glossier
+    rough = clamp(rough, 0.03, 1.0);
+    float occlusion = uHasAO ? texture(uAoMap, fs.uv).r : 1.0;
+    vec3 f0 = mix(clamp(specColor * 0.08, 0.0, 0.3), albedo, metallic);
+    vec3 diffuseColor = albedo * (1.0 - metallic);
+
+    vec3 result = (uIbl ? shLight(n, vec3(1.0, 0.6666667, 0.25)) * uIblDiffuse : uAmbient) * diffuseColor * occlusion;
 
     if (uHasDirLight)
     {
@@ -429,7 +465,7 @@ void main()
         float shadow = (uShadowsEnabled && uReceiveShadow && uCloudStorm < 0.97) ? shadowFactor(n, l) * (1.0 - uCloudStorm) : 0.0;   // no hard shadows under an overcast sky
         float sunSpec = pow(1.0 - uCloudStorm, 2.0);   // an overcast sky leaves no sun glints
         float clouds = uCloudShadows ? cloudShadowFactor(fs.worldPos, l) : 1.0;
-        result += (1.0 - shadow) * clouds * blinnPhong(n, v, l, uDirLight.color, albedo, specColor, shin, sunSpec);
+        result += (1.0 - shadow) * clouds * pbrLight(n, v, l, uDirLight.color, diffuseColor, f0, rough, sunSpec);
         result += (1.0 - shadow) * clouds * uDirLight.color * albedo * max(dot(n, l), 0.0) * causticLight(fs.worldPos);
     }
 
@@ -438,7 +474,7 @@ void main()
         vec3 toLight = uPointLights[i].position - fs.worldPos;
         float dist = length(toLight);
         float att = rangeAttenuation(dist, uPointLights[i].range);
-        result += att * blinnPhong(n, v, toLight / dist, uPointLights[i].color, albedo, specColor, shin, 1.0);
+        result += att * pbrLight(n, v, toLight / dist, uPointLights[i].color, diffuseColor, f0, rough, 1.0);
     }
 
     for (int i = 0; i < uSpotLightCount; ++i)
@@ -449,22 +485,28 @@ void main()
         float theta = dot(l, normalize(-uSpots[i].direction));
         float cone = clamp((theta - uSpots[i].cosOuter) / max(uSpots[i].cosInner - uSpots[i].cosOuter, 1e-4), 0.0, 1.0);
         float att = rangeAttenuation(dist, uSpots[i].range) * cone;
-        result += att * blinnPhong(n, v, l, uSpots[i].color, albedo, specColor, shin, 1.0);
+        result += att * pbrLight(n, v, l, uSpots[i].color, diffuseColor, f0, rough, 1.0);
     }
 
-    // Shiny surfaces reflect the sky: sharp on glossy ones, a soft glow on rough ones
-    if (uIbl && uIblSpecular > 0.0)
+    // The surroundings reflected on the surface: the sky's light (harmonics) or the flat ambient; sharp when glossy, soft when rough
     {
-        float roughness = clamp(sqrt(2.0 / (shin + 2.0)), 0.0, 1.0);
         vec3 r = reflect(-v, n);
-        vec3 sharp = shLight(r, vec3(1.0, 0.9, 0.55));
-        vec3 soft = shLight(r, vec3(1.0, 0.6666667, 0.25));
-        vec3 skyLight = mix(sharp, soft, smoothstep(0.1, 0.6, roughness));
+        vec3 skyLight;
+        float specAmount = 1.0;
+        if (uIbl)
+        {
+            vec3 sharp = shLight(r, vec3(1.0, 0.9, 0.55));
+            vec3 soft = shLight(r, vec3(1.0, 0.6666667, 0.25));
+            skyLight = mix(sharp, soft, smoothstep(0.1, 0.6, rough));
+            specAmount = uIblSpecular;
+        }
+        else
+        {
+            skyLight = uAmbient * 1.5;
+        }
         float ndv = clamp(dot(n, v), 0.0, 1.0);
-        vec3 f0 = clamp(specColor * 0.08, 0.0, 0.25);
-        vec3 fres = f0 + (vec3(1.0) - f0) * pow(1.0 - ndv, 5.0) * (1.0 - roughness);
-        // a reflection pointing into the ground sees the ground, not the sky: already in the harmonics
-        result += skyLight * fres * uIblSpecular * (1.0 - 0.6 * roughness);
+        vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+        result += skyLight * fres * specAmount * occlusion * (1.0 - 0.5 * rough);
     }
 
     if (uWetness > 0.001)
@@ -497,6 +539,7 @@ void main()
         result = mix(result, uFogColor, 1.0 - exp(-dist * density));
     }
 
-    result += userEmission;
+    vec3 emissive = uEmissive * (uHasEmissive ? texture(uEmissiveMap, fs.uv).rgb : vec3(1.0));
+    result += userEmission + emissive;
     FragColor = vec4(result, base.a);
 }

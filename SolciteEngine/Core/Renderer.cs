@@ -825,6 +825,9 @@ public sealed class Renderer : IDisposable
         shader.SetInt("uSpecularMap", 1);
         shader.SetInt("uNormalMap", 2);
         shader.SetInt("uShadowMap", 3);
+        shader.SetInt("uMRMap", 4);
+        shader.SetInt("uAoMap", 6);
+        shader.SetInt("uEmissiveMap", 15);
         shader.SetBool("uShadowsEnabled", shadows);
         if (shadows)
         {

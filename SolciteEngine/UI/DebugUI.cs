@@ -196,6 +196,10 @@ public sealed class DebugUI : IDisposable
         g.SeparatorText("Material");
         g.Rgba("Color", obj.Color, v => obj.Color = v);
         g.Slider("Opacity", obj.Opacity, 0f, 1f, v => obj.Opacity = v);
+        g.Slider("Metallic", MathF.Max(obj.Material.Metallic, 0f), 0f, 1f, v => obj.Material.Metallic = v);
+        g.Slider("Roughness", obj.Material.Roughness >= 0f ? obj.Material.Roughness : MathF.Sqrt(2f / (obj.Shininess + 2f)), 0f, 1f, v => obj.Material.Roughness = v);
+        g.Rgba("Emissive", obj.Material.Emissive, v => obj.Material.Emissive = v);
+        g.Slider("Emissive power", obj.Material.EmissiveIntensity, 0f, 10f, v => obj.Material.EmissiveIntensity = v);
         g.Slider("Shininess", obj.Shininess, 1f, 256f, v => obj.Shininess = v, "0");
         g.Slider("Specular", obj.Material.SpecularStrength, 0f, 2f, v => obj.Material.SpecularStrength = v);
         var uv = obj.Material.UvScale;

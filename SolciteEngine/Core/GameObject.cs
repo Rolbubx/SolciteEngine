@@ -575,6 +575,21 @@ public sealed class GameObject
         BindMap(shader, diffuse, TextureUnit.Texture0, "uHasDiffuse");
         BindMap(shader, specular, TextureUnit.Texture1, "uHasSpecular");
         BindMap(shader, normal, TextureUnit.Texture2, "uHasNormal");
+
+        // PBR. Unset values (-1) fall back to the model's, then to a default; roughness is derived from the shininess
+        // so a scene made before PBR keeps its look.
+        float metallic = Material.Metallic >= 0f ? Material.Metallic : MathF.Max(part.Metallic, 0f);
+        float roughness = Material.Roughness >= 0f ? Material.Roughness
+            : part.Roughness >= 0f ? part.Roughness
+            : MathF.Sqrt(2f / (Material.Shininess + 2f));
+        shader.SetFloat("uMetallic", metallic);
+        shader.SetFloat("uRoughness", roughness);
+        BindMap(shader, Material.MetallicRoughnessMap ?? part.MetallicRoughnessMap, TextureUnit.Texture4, "uHasMR");
+        BindMap(shader, Material.OcclusionMap ?? part.OcclusionMap, TextureUnit.Texture6, "uHasAO");
+        var emissiveMap = Material.EmissiveMap ?? part.EmissiveMap;
+        BindMap(shader, emissiveMap, TextureUnit.Texture15, "uHasEmissive");
+        var emissive = MathUtil.ToLinear(Material.Emissive) + MathUtil.ToLinear(part.Emissive);
+        shader.SetVector3("uEmissive", emissive * (Material.EmissiveIntensity * part.EmissiveIntensity));
     }
 
     private static void BindMap(Shader shader, Texture? texture, TextureUnit unit, string flag)
