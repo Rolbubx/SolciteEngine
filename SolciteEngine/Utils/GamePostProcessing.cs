@@ -14,6 +14,7 @@ public static class GamePostProcessing
     public static void Setup(Window window, bool editor)
     {
         var post = window.Renderer.Post;
+        post.Add(new SsaoEffect());
         post.Add(new VolumetricFogEffect());
         post.Add(new DepthOfFieldEffect { FocusDistance = 14f, FocusRange = 12f, MaxBlur = 6f, Enabled = !editor });
         post.Add(new BloomEffect { Threshold = 1.0f, Intensity = 0.35f });
