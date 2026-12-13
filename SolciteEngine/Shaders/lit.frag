@@ -620,5 +620,10 @@ void main()
 
     vec3 emissive = uEmissive * (uHasEmissive ? texture(uEmissiveMap, fs.uv).rgb : vec3(1.0));
     result += userEmission + emissive;
-    FragColor = vec4(result, base.a);
+
+    // Screen-space reflections read this back from the HDR image's alpha: 1 - how mirror-like this surface is
+    // (smooth and metallic = high). Alpha 1 (every other shader, blended objects) means "no screen-space reflection".
+    float smoothness = 1.0 - rough;
+    float mirrorness = smoothness * smoothness * mix(0.2, 1.0, metallic);
+    FragColor = vec4(result, base.a >= 0.999 ? 1.0 - mirrorness : base.a);
 }

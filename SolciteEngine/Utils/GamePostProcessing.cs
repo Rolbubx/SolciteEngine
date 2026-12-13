@@ -14,6 +14,7 @@ public static class GamePostProcessing
     public static void Setup(Window window, bool editor)
     {
         var post = window.Renderer.Post;
+        post.Add(new SsrEffect());   // first: it reads the reflectivity the lit shader leaves in the image alpha
         post.Add(new SsaoEffect());
         post.Add(new ContactShadowsEffect());
         post.Add(new VolumetricFogEffect());
