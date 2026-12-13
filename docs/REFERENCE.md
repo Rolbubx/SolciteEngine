@@ -243,6 +243,24 @@ included (`Spin`, `PlayerController`, `GameCamera`). In the editor scripts are c
 same files normally. Scripts only run while the editor is playing (always in the game). A script that throws is
 disabled and the error is logged.
 
+### The start-up screen (`Game.SplashScreen`)
+
+The shipped game opens with the SolciteEngine splash (logo, status line, progress bar). The game starts underneath it,
+so a script can end or shorten it:
+
+```csharp
+public override void OnStart()
+{
+    Game.SplashScreen.IsActive = false;   // gone at once (it cannot come back)
+    // Game.SplashScreen.Duration = 0.5f; // or keep it for 0.5 s only (default 2 s, counted from the window opening)
+    // Game.SplashScreen.Status = "Welcome"; // replaces "Loading engine..." / "Loading assets..."
+}
+```
+
+The first frame of the splash is always drawn (the window needs something while the game loads), then it disappears
+when a script turns it off. `--nosplash` on the command line starts the game without it at all. The editor has its own
+start-up screen and ignores `Game.SplashScreen`.
+
 ## Rigid-body physics (BepuPhysics)
 
 Add a **`Rigidbody`** to an object (Inspector > *Add script*, or **Create > Physics** for a ready crate, ball or capsule, or

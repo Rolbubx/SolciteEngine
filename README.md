@@ -166,6 +166,7 @@ SolciteEngine/publish-game.ps1 -NoAot     # Windows: trimmed ReadyToRun single-f
 | `--screenshot <file.png>` | with `--frames`: save the last frame |
 | `--camera x,y,z,tx,ty,tz` | fix the view (screenshots) |
 | `--novsync` | uncap the frame rate |
+| `--nosplash` | game: start without the start-up screen |
 | `--debug` | enable the debug flag |
 
 ## Continuous integration

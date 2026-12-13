@@ -154,7 +154,7 @@ public sealed class Window : GameWindow
         Viewport = new UiRect(0f, 0f, ClientSize.X, ClientSize.Y);
 
         // The start-up screen (logo, like other engines) first; smoke tests with --frames skip it.
-        if (_maxFrames == 0) { _splash = Stopwatch.StartNew(); return; }
+        if (_maxFrames == 0 && Splash.IsActive) { _splash = Stopwatch.StartNew(); _splashFirstFrame = true; return; }
         AfterSplash();
     }
 
@@ -172,8 +172,10 @@ public sealed class Window : GameWindow
 #endif
     }
 
-    private const double SplashSeconds = 2.0;
+    /// <summary>The game's start-up screen (<c>Game.SplashScreen</c> in scripts). The editor shows its own, blocking, one.</summary>
+    public Scripting.SplashScreen Splash { get; } = new();
     private Stopwatch? _splash;
+    private bool _splashFirstFrame;
 
 #if !GAME
     /// <summary>After the setup: the project launcher, or straight to the project when one was given.</summary>
@@ -294,16 +296,23 @@ public sealed class Window : GameWindow
 
         Ui.Begin(dt);
         Viewport = new UiRect(0f, 0f, ClientSize.X, ClientSize.Y);
-        if (_splash != null)
+        if (_splash != null && (IsEditor || _splashFirstFrame))
         {
+            // The editor waits here for the whole splash. The game shows one frame of it, then starts underneath it
+            // (see below) so that scripts can end it with Game.SplashScreen.IsActive = false.
             double t = _splash.Elapsed.TotalSeconds;
-            var g = Ui.Gui;
-            if (g.Begin("Splash", Viewport, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll))
-                g.DrawSplash(Viewport, t < 1.0 ? "Loading engine..." : "Loading assets...", (float)(t / SplashSeconds), 1f, (float)t);
-            g.End();
+            DrawSplash(t, 1f);
             Ui.End();
             SwapBuffers();
-            if (t >= SplashSeconds) { _splash = null; AfterSplash(); }
+            if (IsEditor)
+            {
+                if (t >= Splash.Duration || !Splash.IsActive) { _splash = null; AfterSplash(); }
+            }
+            else
+            {
+                _splashFirstFrame = false;
+                AfterSplash();
+            }
             return;
         }
 #if !GAME
@@ -340,6 +349,12 @@ public sealed class Window : GameWindow
         if (Editor != null) Editor.Draw(dt);
         else DebugUI.Draw(dt);
         GameUi.Draw(Ui.Gui, Viewport, interactive: Editor == null || Editor.Playing);
+        if (_splash != null)
+        {
+            double t = _splash.Elapsed.TotalSeconds;
+            if (!Splash.IsActive || t >= Splash.Duration) _splash = null;
+            else DrawSplash(t, (float)Math.Clamp((Splash.Duration - t) / 0.4, 0, 1));   // fades out over its last 0.4 s
+        }
 
         ApplyViewport();
 
@@ -361,6 +376,15 @@ public sealed class Window : GameWindow
             Log.Info($"Smoke test: {_frameCount} frames in {_clock.Elapsed.TotalSeconds:0.0} s = {_frameCount / _clock.Elapsed.TotalSeconds:0} fps average.");
             Close();
         }
+    }
+
+    private void DrawSplash(double t, float fade)
+    {
+        var g = Ui.Gui;
+        string status = Splash.Status ?? (t < 1.0 ? "Loading engine..." : "Loading assets...");
+        if (g.Begin("Splash", Viewport, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll))
+            g.DrawSplash(Viewport, status, (float)Math.Clamp(t / Math.Max(0.01f, Splash.Duration), 0, 1), fade, (float)t);
+        g.End();
     }
 
     /// <summary>Writes what is in the back buffer (the finished frame) to a PNG file.</summary>

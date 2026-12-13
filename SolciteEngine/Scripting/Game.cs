@@ -23,6 +23,13 @@ public sealed class Game
     public Scene Scene => _window.Scene;
     public Camera Camera => _window.Camera;
 
+    /// <summary>
+    /// The start-up screen: <c>Game.SplashScreen.IsActive = false</c> removes it at once, <c>Game.SplashScreen.Duration = 0.5f</c>
+    /// shortens it. Best set in a script's OnStart; the splash is already visible by then, so it disappears on the
+    /// first frame.
+    /// </summary>
+    public SplashScreen SplashScreen => _window.Splash;
+
     // ---- scenes ----------------------------------------------------------------------------------
 
     /// <summary>The name of the scene being played.</summary>
