@@ -54,7 +54,26 @@ public sealed class Camera
 
     public Matrix4 ViewMatrix => Matrix4.LookAt(Position, Position + Front, Vector3.UnitY);
 
-    public Matrix4 ProjectionMatrix =>
+    /// <summary>
+    /// Sub-pixel shift of the image, in normalised device coordinates (the renderer sets it every frame while temporal
+    /// anti-aliasing is on, and clears it afterwards). It is part of <see cref="ProjectionMatrix"/>, so the depth buffer
+    /// and every effect that reads it agree with what was drawn.
+    /// </summary>
+    public Vector2 Jitter { get; set; }
+
+    public Matrix4 ProjectionMatrix
+    {
+        get
+        {
+            var projection = UnjitteredProjectionMatrix;
+            projection.M31 -= Jitter.X;   // x_ndc = x * M11 / -z - M31
+            projection.M32 -= Jitter.Y;
+            return projection;
+        }
+    }
+
+    /// <summary>The projection without the anti-aliasing jitter (picking, motion reprojection).</summary>
+    public Matrix4 UnjitteredProjectionMatrix =>
         Matrix4.CreatePerspectiveFieldOfView(Fov * MathUtil.Deg2Rad, AspectRatio, Near, Far);
 
     public void Move(KeyboardState keys, float deltaTime)

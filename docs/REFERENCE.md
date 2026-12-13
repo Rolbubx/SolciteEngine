@@ -24,7 +24,7 @@ SolciteEngine/
   Core/                 window and render loop, scene graph, materials, models, lights, sky, clouds, water, terrain,
                         grass, collisions, post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
-                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsaoEffect
+                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsaoEffect, TaaEffect
   Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
   Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
@@ -838,6 +838,7 @@ post.Remove(someEffect);
 |---|---|---|
 | `BloomEffect` | HDR | threshold, soft knee, intensity, radius, iterations |
 | `DepthOfFieldEffect` | HDR | scene depth; `FocusDistance` or `FocusTarget`, `FocusRange`, `MaxBlur` |
+| `TaaEffect` | HDR | `Blend Clip JitterScale` (temporal anti-aliasing: sub-pixel camera jitter + reprojected history; no velocity buffer, so moving objects can ghost slightly; on by default, FXAA is off) |
 | `SsaoEffect` | HDR | `Radius Intensity Power Bias FadeStart FadeEnd Blur BlurSharpness` (ambient occlusion from the depth buffer, depth-aware blur; runs before fog) |
 | `SunRaysEffect` | HDR | volumetric shafts in the air (the sun's shadow map + the clouds), seen in every direction; plus the glare around the sun while it is on screen |
 | `ChromaticAberrationEffect` | HDR | `Strength` |

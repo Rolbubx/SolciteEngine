@@ -243,6 +243,13 @@ public sealed class Renderer : IDisposable
             _puddleReady = true;
         }
 
+        // Temporal anti-aliasing: every frame the image is shifted by a fraction of a pixel (cleared again at the end)
+        if (Post.Get<Effects.TaaEffect>() is { Enabled: true } taa)
+        {
+            var pixels = taa.NextJitter();
+            camera.Jitter = new Vector2(2f * pixels.X / _width, 2f * pixels.Y / _height);
+        }
+
         var clear = MathUtil.ToLinear(ClearColor);
         _sceneBuffer.Bind();
         GL.ClearColor(clear.X, clear.Y, clear.Z, 1f);
@@ -319,6 +326,7 @@ public sealed class Renderer : IDisposable
         Post.ShadowTexture = shadows ? Shadow.DepthTexture : 0;
         Post.ShadowMatrix = Shadow.LightSpaceMatrix;
         Post.Render(PostShader, resolved.ColorTexture, resolved.DepthTexture, camera, scene, _width, _height, OutputOffset);
+        camera.Jitter = Vector2.Zero;
     }
 
     // ---- water -----------------------------------------------------------------------------------

@@ -16,13 +16,14 @@ public static class GamePostProcessing
         var post = window.Renderer.Post;
         post.Add(new SsaoEffect());
         post.Add(new VolumetricFogEffect());
+        post.Add(new TaaEffect());   // replaces FXAA below while it is on (both together soften the image)
         post.Add(new DepthOfFieldEffect { FocusDistance = 14f, FocusRange = 12f, MaxBlur = 6f, Enabled = !editor });
         post.Add(new BloomEffect { Threshold = 1.0f, Intensity = 0.35f });
         post.Add(new SunRaysEffect());
         post.Add(new RainEffect());
         post.Add(new ChromaticAberrationEffect { Strength = 0.004f, Enabled = !editor });
         post.Add(new ColorCorrectionEffect { Contrast = 1.12f, Saturation = 1.12f, Vibrance = 0.3f, Temperature = 0.03f });
-        post.Add(new FxaaEffect());
+        post.Add(new FxaaEffect { Enabled = false });
         post.Add(new SharpenEffect());
         post.Add(new VignetteEffect { Intensity = editor ? 0.25f : 0.5f });
         post.Add(new FilmGrainEffect { Strength = 0.03f, Enabled = !editor });
