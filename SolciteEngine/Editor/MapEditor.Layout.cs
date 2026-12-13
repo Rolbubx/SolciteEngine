@@ -93,6 +93,7 @@ public sealed partial class MapEditor
         g.Splitter("bottom", new UiRect(bottom.X, bottom.Y - SplitterThickness * 0.5f, bottom.Width, SplitterThickness), false, ref _bottomHeight, 120f, size.Y * 0.6f, -1f);
 
         DrawViewportOverlay();
+        DrawBuildWindow();
         DrawUiSelection();
         HandlePaletteDrop();
     }
@@ -125,6 +126,10 @@ public sealed partial class MapEditor
         {
             if (g.IconTextButton(IconKind.Compile, "Compile", 120f)) Compile();
             g.Tooltip("Compile the scripts, then write the game (every scene) into the generated-game folder,\nwith the models, textures and sounds it needs. Ship it with: dotnet publish <generated-game> -c Release -r <platform> (only the game and its runtime, no editor)");
+            g.SameLine();
+            if (WantsMenu("build")) _buildOpen = true;
+            if (g.IconTextButton(IconKind.Cube, "Build", 100f, _buildOpen ? ButtonStyle.Primary : ButtonStyle.Normal)) ToggleBuildWindow();
+            g.Tooltip("Build settings: compilation type, splash screen...");
         }
 
         g.SameLine();

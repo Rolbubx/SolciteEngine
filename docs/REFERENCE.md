@@ -257,6 +257,9 @@ public override void OnStart()
 }
 ```
 
+The splash itself is chosen in the editor's **Build** window (the engine's, your own picture, or none), which also
+sets the compilation type; see the README. A script's `Game.SplashScreen` then adjusts it at run time.
+
 The first frame of the splash is always drawn (the window needs something while the game loads), then it disappears
 when a script turns it off. `--nosplash` on the command line starts the game without it at all. The editor has its own
 start-up screen and ignores `Game.SplashScreen`.

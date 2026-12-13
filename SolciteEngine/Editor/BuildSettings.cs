@@ -1,0 +1,74 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using SolciteEngine.Scripting;
+
+namespace SolciteEngine.Editor;
+
+/// <summary>How the game is compiled into an executable (what <c>dotnet publish</c> of the generated game produces).</summary>
+public enum CompilationType
+{
+    /// <summary>Trimmed, precompiled (ReadyToRun) single-file exe that runs without .NET installed. The default.</summary>
+    ReadyToRun,
+
+    /// <summary>Native AOT: real machine code, no IL to decompile and the fastest start. Needs a C++ toolchain to publish.</summary>
+    NativeAot,
+
+    /// <summary>Plain .NET build: small, easy to debug, but the player needs the .NET 8 runtime.</summary>
+    Standard,
+}
+
+/// <summary>
+/// What the Build window sets. It is read by Compile and written into the generated game (its project file and its
+/// start-up code), and kept in <c>build.json</c> at the root of the project. More options will be added here.
+/// </summary>
+public sealed class BuildSettings
+{
+    public const string FileName = "build.json";
+
+    /// <summary>How the game is compiled.</summary>
+    public CompilationType Compilation { get; set; } = CompilationType.ReadyToRun;
+
+    /// <summary>The start-up screen of the game: the engine's, your own picture, or none.</summary>
+    public SplashMode Splash { get; set; } = SplashMode.Default;
+
+    /// <summary>With <see cref="SplashMode.Image"/>: the picture, relative to the project's assets folder (or a full path).</summary>
+    public string SplashImage { get; set; } = "";
+
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    public static BuildSettings Load(ProjectPaths? paths)
+    {
+        if (paths == null) return new BuildSettings();
+        try
+        {
+            if (File.Exists(paths.BuildSettingsFile))
+                return JsonSerializer.Deserialize<BuildSettings>(File.ReadAllText(paths.BuildSettingsFile), Json) ?? new BuildSettings();
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            Utils.Log.Warn($"Could not read {FileName}: {e.Message}. Using the defaults.");
+        }
+        return new BuildSettings();
+    }
+
+    public void Save(ProjectPaths? paths)
+    {
+        if (paths == null) return;
+        try
+        {
+            File.WriteAllText(paths.BuildSettingsFile, JsonSerializer.Serialize(this, Json));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Utils.Log.Warn($"Could not save {FileName}: {e.Message}");
+        }
+    }
+
+    /// <summary>The picture as a file on disk (the setting is relative to the project's assets), or null if there is none.</summary>
+    public string? ResolveSplashImage(ProjectPaths paths)
+    {
+        if (SplashImage.Length == 0) return null;
+        string full = Path.IsPathRooted(SplashImage) ? SplashImage : Path.Combine(paths.Assets, SplashImage);
+        return File.Exists(full) ? full : null;
+    }
+}

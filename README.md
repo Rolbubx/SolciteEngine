@@ -119,7 +119,7 @@ Claude Code: `claude mcp add --transport http solcite http://127.0.0.1:8765/mcp`
 
 ### Screenshots of editor menus
 
-`--menu <projects|vcs|settings>` opens that toolbar menu at start; it works with `--frames` and `--screenshot`, e.g.
+`--menu <projects|vcs|settings|build>` opens that toolbar menu at start; it works with `--frames` and `--screenshot`, e.g.
 `dotnet run --project SolciteEngine -c Editor -- --project Project-MyGame --menu vcs --frames 10 --screenshot vcs.png`.
 
 ### Running and shipping a game
@@ -136,6 +136,18 @@ the current machine only.
 
 The editor itself ships no game: the `Editor` configuration leaves the generated game out of the program, and CI fails if
 it ever contains one.
+
+### The Build window
+
+The **Build** button next to Compile opens a window with the settings of the shipped game. They are saved in `build.json` in
+the project folder (commit it) and applied by **Compile**:
+
+| Setting | Choices |
+|---|---|
+| Compilation type | `ReadyToRun` (trimmed single-file exe, the default), `Native AOT` (machine code, nothing to decompile, needs the C++ build tools to publish), `Standard` (plain .NET, the player needs the .NET 8 runtime) |
+| Splash screen | the SolciteEngine splash, your own picture (drop a png / jpg on the window while Build is open), or none |
+
+More options will land here later.
 
 ## Build configurations
 

@@ -69,7 +69,7 @@ for (int i = 1; i < argv.Length; i++)
     if (argv[i] == "--menu" && i + 1 < argv.Length)   // the editor: open a toolbar menu at start (works with --screenshot)
     {
         startMenu = argv[i + 1].Trim().TrimStart('-').ToLowerInvariant();
-        if (!new[] { "projects", "vcs", "settings" }.Contains(startMenu)) { Log.Warn($"Unknown menu '{startMenu}'. Menus: projects, vcs, settings."); startMenu = null; }
+        if (!new[] { "projects", "vcs", "settings", "build" }.Contains(startMenu)) { Log.Warn($"Unknown menu '{startMenu}'. Menus: projects, vcs, settings, build."); startMenu = null; }
     }
     if (argv[i] == "--mcp")   // the editor: MCP server on http://127.0.0.1:<port>/mcp (default 8765)
         mcpPort = i + 1 < argv.Length && int.TryParse(argv[i + 1], out int port) ? port : 8765;
@@ -107,6 +107,9 @@ window.ShowLauncher = showLauncher;
 window.RunSetup = IsEditor && (maxFrames == 0 || forceSetup) && !exportDemo;   // smoke tests skip it unless --setup is given
 window.ForceSetup = forceSetup;
 window.Project = chosenProject;
+#endif
+#if !EDITOR
+if (generated && GameGenerator.IsGenerated) GameGenerator.ApplyBuildSettings(window);   // the Build window's settings (splash screen)
 #endif
 if (noSplash) window.Splash.IsActive = false;
 window.Initialize = w =>

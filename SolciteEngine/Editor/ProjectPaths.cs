@@ -37,6 +37,9 @@ public sealed class ProjectPaths
     //   Project-<name>/  infos.json  generated-game/  assets/ (Scripts, Models, Textures, Sounds, Skybox, Prefabs, Shaders/Custom)  cache/
     // The engine sandbox is the engine's own folder: Scripts/, Assets/, Prefabs/, Shaders/Custom and Generated/GeneratedGame.
 
+    /// <summary>The Build window's settings (compilation type, splash screen...), kept with the project so they are committed with it.</summary>
+    public string BuildSettingsFile => Path.Combine(Root, BuildSettings.FileName);
+
     /// <summary>Everything the user puts in the project: scripts, models, textures, sounds, prefabs and shaders.</summary>
     public string Assets => IsEngineSandbox ? Path.Combine(Root, "Assets") : Path.Combine(Root, "assets");
     public string Scripts => IsEngineSandbox ? Path.Combine(Root, "Scripts") : Path.Combine(Assets, "Scripts");

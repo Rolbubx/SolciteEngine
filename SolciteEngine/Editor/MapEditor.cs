@@ -83,6 +83,7 @@ public sealed partial class MapEditor : IDisposable
         if (Paths != null) window.Renderer.Custom.AddDirectory(Paths.CustomShaders, first: true);
         if (Paths != null) AssetDatabase.Sync(Paths);
         Settings = EditorSettings.Load(Paths);
+        LoadBuildSettings();
         Scripts = new ScriptWorkspace(Paths);
         Prefabs = new PrefabLibrary(Paths, Scripts);
 
@@ -449,6 +450,7 @@ public sealed partial class MapEditor : IDisposable
         int offset = 0;
         foreach (var file in files)
         {
+            if (TryDropSplash(file)) continue;   // the Build window is open: an image is the splash picture
             if (PackageImporter.IsPackageFile(file))
             {
                 InstallPackage(file);

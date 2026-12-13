@@ -8,6 +8,21 @@ namespace SolciteEngine.Scripting;
 /// </summary>
 public sealed class SplashScreen
 {
+    /// <summary>Which splash the game shows (set in the editor's Build window; <see cref="SplashMode.None"/> also turns <see cref="IsActive"/> off).</summary>
+    public SplashMode Mode
+    {
+        get => _mode;
+        set
+        {
+            _mode = value;
+            if (value == SplashMode.None) IsActive = false;
+        }
+    }
+    private SplashMode _mode = SplashMode.Default;
+
+    /// <summary>With <see cref="SplashMode.Image"/>: the picture shown (a path under Assets/Game, or a full path).</summary>
+    public string ImagePath { get; set; } = "";
+
     /// <summary>True while the splash is shown. Set it to false to remove it at once (it cannot come back).</summary>
     public bool IsActive { get; set; } = true;
 
@@ -19,4 +34,17 @@ public sealed class SplashScreen
 
     /// <summary>Same as <c>IsActive = false</c>.</summary>
     public void Skip() => IsActive = false;
+}
+
+/// <summary>What the game shows while it starts.</summary>
+public enum SplashMode
+{
+    /// <summary>The SolciteEngine logo, status line and progress bar.</summary>
+    Default,
+
+    /// <summary>The game's own picture (a png or jpg), centred on a dark background.</summary>
+    Image,
+
+    /// <summary>Nothing: the game starts straight away.</summary>
+    None,
 }

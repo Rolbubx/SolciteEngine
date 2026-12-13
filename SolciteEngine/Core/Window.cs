@@ -154,7 +154,13 @@ public sealed class Window : GameWindow
         Viewport = new UiRect(0f, 0f, ClientSize.X, ClientSize.Y);
 
         // The start-up screen (logo, like other engines) first; smoke tests with --frames skip it.
-        if (_maxFrames == 0 && Splash.IsActive) { _splash = Stopwatch.StartNew(); _splashFirstFrame = true; return; }
+        if (_maxFrames == 0 && Splash.IsActive)
+        {
+            if (Splash.Mode == Scripting.SplashMode.Image) LoadSplashImage();
+            _splash = Stopwatch.StartNew();
+            _splashFirstFrame = true;
+            return;
+        }
         AfterSplash();
     }
 
@@ -176,6 +182,29 @@ public sealed class Window : GameWindow
     public Scripting.SplashScreen Splash { get; } = new();
     private Stopwatch? _splash;
     private bool _splashFirstFrame;
+    private SkiaSharp.SKImage? _splashImage;
+
+    /// <summary>Reads the game's own splash picture; without a readable one the default splash is shown.</summary>
+    private void LoadSplashImage()
+    {
+        try
+        {
+            string file = ModelCache.ResolvePath(Splash.ImagePath);
+            if (File.Exists(file)) _splashImage = SkiaSharp.SKImage.FromEncodedData(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _splashImage = null;
+        }
+        if (_splashImage == null) Log.Warn($"Splash image '{Splash.ImagePath}' could not be read: showing the default splash.");
+    }
+
+    private void EndSplash()
+    {
+        _splash = null;
+        _splashImage?.Dispose();
+        _splashImage = null;
+    }
 
 #if !GAME
     /// <summary>After the setup: the project launcher, or straight to the project when one was given.</summary>
@@ -221,6 +250,7 @@ public sealed class Window : GameWindow
     protected override void OnUnload()
     {
         base.OnUnload();
+        EndSplash();
         AudioEngine.Shutdown();
         Editor?.Dispose();
         DebugUI.Dispose();
@@ -306,7 +336,7 @@ public sealed class Window : GameWindow
             SwapBuffers();
             if (IsEditor)
             {
-                if (t >= Splash.Duration || !Splash.IsActive) { _splash = null; AfterSplash(); }
+                if (t >= Splash.Duration || !Splash.IsActive) { EndSplash(); AfterSplash(); }
             }
             else
             {
@@ -352,7 +382,7 @@ public sealed class Window : GameWindow
         if (_splash != null)
         {
             double t = _splash.Elapsed.TotalSeconds;
-            if (!Splash.IsActive || t >= Splash.Duration) _splash = null;
+            if (!Splash.IsActive || t >= Splash.Duration) EndSplash();
             else DrawSplash(t, (float)Math.Clamp((Splash.Duration - t) / 0.4, 0, 1));   // fades out over its last 0.4 s
         }
 
@@ -381,6 +411,12 @@ public sealed class Window : GameWindow
     private void DrawSplash(double t, float fade)
     {
         var g = Ui.Gui;
+        if (_splashImage != null)
+        {
+            if (g.Begin("Splash", Viewport, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll)) g.DrawSplashImage(Viewport, _splashImage, fade);
+            g.End();
+            return;
+        }
         string status = Splash.Status ?? (t < 1.0 ? "Loading engine..." : "Loading assets...");
         if (g.Begin("Splash", Viewport, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll))
             g.DrawSplash(Viewport, status, (float)Math.Clamp(t / Math.Max(0.01f, Splash.Duration), 0, 1), fade, (float)t);

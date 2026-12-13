@@ -24,6 +24,12 @@ namespace SolciteEngine.Generated
         /// <summary>The scenes, in order: the game starts with the first one.</summary>
         public static readonly string[] SceneNames = { "Main" };
 
+        /// <summary>Applies the Build window's settings (the start-up screen) to the window. Call it before <c>window.Run()</c>.</summary>
+        public static void ApplyBuildSettings(Window window)
+        {
+            window.Splash.Mode = global::SolciteEngine.Scripting.SplashMode.Default;
+        }
+
         public static void Build(Window window)
         {
             UiGenerator.Build(window.GameUi);
@@ -519,6 +525,8 @@ namespace SolciteEngine.Generated
             }
 
             using var window = new Window("SolciteEngine", 1280, 720, frames) { IsEditor = false, UncappedFps = novsync, ScreenshotPath = screenshot };
+            GameGenerator.ApplyBuildSettings(window);
+            if (args.Contains("--nosplash")) window.Splash.IsActive = false;
             window.Initialize = w =>
             {
                 GamePostProcessing.Setup(w, editor: false);
