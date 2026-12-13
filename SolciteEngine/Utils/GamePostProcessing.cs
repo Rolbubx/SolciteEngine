@@ -15,6 +15,7 @@ public static class GamePostProcessing
     {
         var post = window.Renderer.Post;
         post.Add(new SsaoEffect());
+        post.Add(new ContactShadowsEffect());
         post.Add(new VolumetricFogEffect());
         post.Add(new TaaEffect());   // replaces FXAA below while it is on (both together soften the image)
         post.Add(new MotionBlurEffect { Enabled = !editor });

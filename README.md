@@ -11,7 +11,7 @@ it in C#, and ship a game that contains only the runtime it needs.
   game UI designer (HUDs and menus) and live C# script compilation.
 - **Rendering**: physically based sky with volumetric clouds and image-based lighting (the sky lights and reflects on objects) and reflection probes (shiny surfaces reflect the real scene), sun with time of day, cascaded shadows, point and spot
   lights, FFT ocean water with reflections, instanced grass, rain, volumetric fog, MSAA, frustum and occlusion culling.
-- **Post-processing**: SSAO, TAA, motion blur, lens flare, bloom, depth of field, sun shafts, FXAA, vignette, chromatic aberration, film grain, colour grading, and
+- **Post-processing**: SSAO, contact shadows, TAA, motion blur, lens flare, bloom, depth of field, sun shafts, FXAA, vignette, chromatic aberration, film grain, colour grading, and
   your own effects and screen shaders.
 - **Materials**: metallic-roughness PBR (GGX, Fresnel) with glTF maps (metallic-roughness, occlusion, emissive), normal maps.
 - **Assets**: FBX, glTF/GLB, OBJ and DAE models (Assimp), PNG/JPG textures, WAV/MP3/OGG audio.

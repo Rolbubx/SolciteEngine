@@ -24,7 +24,7 @@ SolciteEngine/
   Core/                 window and render loop, scene graph, materials, models, lights, sky, clouds, water, terrain,
                         grass, collisions, NavMesh (navigation mesh and pathfinding), Skeleton, AnimationClip and SkeletonPose (skeletal animation), post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
-                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsaoEffect, TaaEffect, MotionBlurEffect, LensFlareEffect
+                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsaoEffect, ContactShadowsEffect, TaaEffect, MotionBlurEffect, LensFlareEffect
   Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
   Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, NavMeshSurface and NavMeshAgent, Animator, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
@@ -976,6 +976,7 @@ post.Remove(someEffect);
 | `MotionBlurEffect` | HDR | `Intensity MaxBlur Samples` (smears the image along the camera's motion, scaled to a 60 fps frame; moving objects are not tracked; off in the editor) |
 | `LensFlareEffect` | HDR | `Intensity Ghosts Dispersal Chroma Halo HaloRadius Streak Glow` (ghosts, halo, streak and glow when the sun is in view; tinted by the sun, hidden by objects in front of it, gone in a storm or at night) |
 | `SsaoEffect` | HDR | `Radius Intensity Power Bias FadeStart FadeEnd Blur BlurSharpness` (ambient occlusion from the depth buffer, depth-aware blur; runs before fog) |
+| `ContactShadowsEffect` | HDR | `Length Thickness Intensity Steps FadeStart FadeEnd` (short screen-space ray towards the sun: small sharp shadows under rocks, stems, props; fades with distance and at sunset; runs after SSAO) |
 | `SunRaysEffect` | HDR | volumetric shafts in the air (the sun's shadow map + the clouds), seen in every direction; plus the glare around the sun while it is on screen |
 | `ChromaticAberrationEffect` | HDR | `Strength` |
 | `ColorCorrectionEffect` | LDR | `Exposure Temperature Tint HueShift Saturation Vibrance Contrast Brightness Lift Gamma Gain` (all neutral by default) |
