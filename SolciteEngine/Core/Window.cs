@@ -142,6 +142,7 @@ public sealed class Window : GameWindow
         Log.Info($"OpenGL {GL.GetString(StringName.Version)} | {GL.GetString(StringName.Renderer)}");
 
         VSync = UncappedFps ? VSyncMode.Off : VSyncMode.On;
+        MountAssetPack();   // before anything loads an asset (the splash picture, the icon...)
         LoadWindowIcon();
 
         var fb = FramebufferSize;
@@ -184,6 +185,27 @@ public sealed class Window : GameWindow
     private Stopwatch? _splash;
     private bool _splashFirstFrame;
     private SkiaSharp.SKImage? _splashImage;
+
+    /// <summary>Unpack the asset pack in the background while the game runs (Build window: "Unpack in the background").</summary>
+    public bool PackPrefetch { get; set; } = true;
+
+    /// <summary>Opens Assets.pak beside the executable, if the game was built with one: files are then unpacked when first asked for.</summary>
+    private void MountAssetPack()
+    {
+        if (IsEditor) return;
+        string file = Path.Combine(AppContext.BaseDirectory, AssetPack.FileName);
+        if (!File.Exists(file)) return;
+
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string root = Path.Combine(string.IsNullOrEmpty(local) ? Path.GetTempPath() : local, "SolciteEngine", "pakcache");
+
+        string name = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "game";   // the exe's name (the pack's cache is named after it)
+        var pack = AssetPack.Open(file, root, name);
+        if (pack == null) return;
+        ModelCache.Pack = pack;
+        Log.Info($"Asset pack: {pack.Count} files, {pack.TotalLength / 1048576.0:0.#} MB unpacked on demand into {pack.CacheFolder}.");
+        if (PackPrefetch) pack.StartPrefetch();
+    }
 
     /// <summary>The game's window icon (a png under Assets/Game), set by the generated game before <c>Run()</c>.</summary>
     public string IconPath { get; set; } = "";
@@ -280,6 +302,8 @@ public sealed class Window : GameWindow
     {
         base.OnUnload();
         EndSplash();
+        ModelCache.Pack?.Dispose();
+        ModelCache.Pack = null;
         AudioEngine.Shutdown();
         Editor?.Dispose();
         DebugUI.Dispose();

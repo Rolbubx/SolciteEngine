@@ -16,6 +16,13 @@ public sealed partial class MapEditor
         "Real machine code: fastest start, and nothing to decompile into C#. Publishing needs the C++ build tools (Windows: Desktop development with C++; Linux: clang, zlib1g-dev).",
         "Plain .NET assemblies: small and easy to debug, but the player needs the .NET 8 runtime and the code is easy to decompile.",
     };
+    private static readonly string[] PackingNames = { "Loose files (no pack)", "Compressed pack, fast", "Compressed pack, smallest" };
+    private static readonly string[] PackingHelp =
+    {
+        "Every model, texture and sound is a file of its own in Assets/Game. Simple, but big, and a lot of files.",
+        "One Assets.pak with every asset compressed on its own. The game unpacks a file the first time it needs it (a model with its textures at once), so the start is quick and the download small. Compile stays fast.",
+        "The same pack with stronger compression: a smaller download for a slower Compile. Compile skips the work when no asset changed.",
+    };
     private static readonly string[] SplashNames = { "SolciteEngine splash", "My picture (png / jpg)", "None" };
 
     private bool _buildOpen;
@@ -67,6 +74,25 @@ public sealed partial class MapEditor
             changed = true;
         }
         g.TextWrapped(CompilationHelp[(int)Build.Compilation], dim: true);
+
+        g.SeparatorText("Assets");
+        int packing = (int)Build.Packing;
+        if (g.Combo("Assets", ref packing, PackingNames))
+        {
+            Build.Packing = (AssetPacking)packing;
+            changed = true;
+        }
+        g.TextWrapped(PackingHelp[(int)Build.Packing], dim: true);
+        if (Build.Packing != AssetPacking.Loose)
+        {
+            bool prefetch = Build.PackPrefetch;
+            if (g.Checkbox("Unpack in the background", ref prefetch))
+            {
+                Build.PackPrefetch = prefetch;
+                changed = true;
+            }
+            g.TextWrapped("While the game runs, spare threads unpack the rest of the pack so later loads find the files ready. Unpacked files are kept in a cache folder, so the next start is instant.", dim: true);
+        }
 
         g.SeparatorText("Executable");
         string exe = Build.ExeName;

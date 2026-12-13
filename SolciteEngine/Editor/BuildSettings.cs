@@ -4,6 +4,19 @@ using SolciteEngine.Scripting;
 
 namespace SolciteEngine.Editor;
 
+/// <summary>How the game's assets (models, textures, sounds...) are shipped.</summary>
+public enum AssetPacking
+{
+    /// <summary>One file each in Assets/Game, as the editor has them. Simple, biggest.</summary>
+    Loose,
+
+    /// <summary>One compressed Assets.pak, unpacked when first used. Quick to build.</summary>
+    Fast,
+
+    /// <summary>The same with stronger compression: a smaller download, a slower Compile.</summary>
+    Small,
+}
+
 /// <summary>How the game is compiled into an executable (what <c>dotnet publish</c> of the generated game produces).</summary>
 public enum CompilationType
 {
@@ -30,6 +43,12 @@ public sealed class BuildSettings
 
     /// <summary>The game's icon (png, jpg or ico), relative to the project's assets folder or a full path. Empty: no icon.</summary>
     public string Icon { get; set; } = "";
+
+    /// <summary>How the assets are shipped: loose files, or one compressed pack that is unpacked as the game asks for them.</summary>
+    public AssetPacking Packing { get; set; } = AssetPacking.Loose;
+
+    /// <summary>With a pack: also unpack everything in the background while the game runs, so later loads find the files ready.</summary>
+    public bool PackPrefetch { get; set; } = true;
 
     /// <summary>How the game is compiled.</summary>
     public CompilationType Compilation { get; set; } = CompilationType.ReadyToRun;

@@ -129,7 +129,7 @@ dotnet run --project Project-MyGame/generated-game                    # play it
 dotnet publish Project-MyGame/generated-game -c Release -r win-x64   # ship it
 ```
 
-A shipped game contains the game code, the engine runtime (without the editor or Roslyn), the shaders, the UI fonts, the
+A shipped game (with the Build window's *Assets* set to a pack, the assets are in one compressed `Assets.pak`) contains the game code, the engine runtime (without the editor or Roslyn), the shaders, the UI fonts, the
 game's own assets and the native libraries (OpenGL/GLFW, OpenAL, Skia, Assimp) of **one** platform. The publish step
 produces a trimmed, precompiled single executable with the native libraries beside it. Without `-r`, the build targets
 the current machine only.
@@ -145,6 +145,7 @@ the project folder (commit it) and applied by **Compile**:
 | Setting | Choices |
 |---|---|
 | Compilation type | `ReadyToRun` (trimmed single-file exe, the default), `Native AOT` (machine code, nothing to decompile, needs the C++ build tools to publish), `Standard` (plain .NET, the player needs the .NET 8 runtime) |
+| Assets | `Loose files` (the default: one file each in `Assets/Game`), `Compressed pack, fast` or `Compressed pack, smallest`: one `Assets.pak` (Brotli, every file compressed on its own). The game **streams** it: a file is unpacked the first time it is asked for (a model with its textures at once) into a cache folder in the user's local app data, and with *Unpack in the background* spare threads unpack the rest while the game runs. The next start finds the cache ready, and a new version of the game replaces the old cache. Already compressed files (png, jpg, ogg, mp3) are stored as they are. Compile reuses the last pack when no asset changed. |
 | Executable name | the name of the exe (`MyGame` gives `MyGame.exe`); empty keeps `GeneratedGame` |
 | Icon | a png / jpg / ico (drop it on the icon frame): the Windows exe's icon (an `.ico` with every size is made for you) and the game window's icon on every platform |
 | Splash screen | the SolciteEngine splash, your own picture (drop a png / jpg on the window while Build is open), or none |
