@@ -37,6 +37,11 @@ uniform int uSpotLightCount;
 uniform bool uShadowsEnabled;
 uniform float uShadowBias;
 uniform sampler2D uShadowMap;
+
+// spot light shadows: one tile (a quarter) of an atlas per spot
+uniform sampler2D uSpotShadowMap;
+uniform mat4 uSpotLightSpace[MAX_SPOT_LIGHTS];
+uniform vec4 uSpotShadow[MAX_SPOT_LIGHTS];   // xy = the tile's corner in the atlas, z = tan(half field of view), w = 1 if this spot casts shadows
 uniform vec4 uHighlight; // a > 0: flat colour override (selection outline)
 
 uniform float uFogDensity;   // per metre
@@ -288,6 +293,43 @@ vec3 pbrLight(vec3 n, vec3 v, vec3 l, vec3 lightColor, vec3 diffuseColor, vec3 f
     return lightColor * (diffuseColor * nl + spec);
 }
 
+// 0 (lit) .. 1 (shadowed) from spot i's shadow map: the surface distance along the spot's axis against what the map saw
+float spotShadow(int i, float range, vec3 n, vec3 l)
+{
+    vec4 info = uSpotShadow[i];
+    if (info.w < 0.5) return 0.0;
+
+    float nl = clamp(dot(n, l), 0.0, 1.0);
+    vec4 w0 = uSpotLightSpace[i] * vec4(fs.worldPos, 1.0);
+    if (w0.w <= 0.0) return 0.0;
+    float texelWorld = 2.0 * w0.w * info.z / 1024.0;   // world size of one shadow texel at this distance
+    vec4 lp = uSpotLightSpace[i] * vec4(fs.worldPos + n * texelWorld * 1.5 * (1.0 - nl), 1.0);
+    vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
+    if (p.z > 1.0 || p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 0.0;
+
+    const float NEAR = 0.1;
+    float far = max(range, NEAR + 1.0);
+    float fragDist = lp.w - texelWorld * (1.0 + 2.0 * (1.0 - nl));   // world-space bias, bigger on grazing surfaces
+
+    const vec2 DISC[8] = vec2[8](
+        vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.094184101, -0.92938870), vec2(0.34495938, 0.29387760),
+        vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464), vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379));
+    float angle = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 rot = vec2(cos(angle), sin(angle));
+    float texel = 1.0 / 1024.0;
+
+    float shadow = 0.0;
+    for (int k = 0; k < 8; ++k)
+    {
+        vec2 offset = vec2(DISC[k].x * rot.x - DISC[k].y * rot.y, DISC[k].x * rot.y + DISC[k].y * rot.x) * 1.6 * texel;
+        vec2 uv = clamp(p.xy + offset, vec2(texel), vec2(1.0 - texel));   // stay inside this spot's tile
+        float d = texture(uSpotShadowMap, info.xy + uv * 0.5).r;
+        float stored = 2.0 * NEAR * far / (far + NEAR - (d * 2.0 - 1.0) * (far - NEAR));   // back to a distance along the axis
+        shadow += (fragDist > stored) ? 1.0 : 0.0;
+    }
+    return shadow / 8.0;
+}
+
 float rangeAttenuation(float dist, float range)
 {
     float x = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);
@@ -485,7 +527,8 @@ void main()
         float theta = dot(l, normalize(-uSpots[i].direction));
         float cone = clamp((theta - uSpots[i].cosOuter) / max(uSpots[i].cosInner - uSpots[i].cosOuter, 1e-4), 0.0, 1.0);
         float att = rangeAttenuation(dist, uSpots[i].range) * cone;
-        result += att * pbrLight(n, v, l, uSpots[i].color, diffuseColor, f0, rough, 1.0);
+        float spotLit = 1.0 - (uReceiveShadow ? spotShadow(i, uSpots[i].range, n, l) : 0.0);
+        result += att * spotLit * pbrLight(n, v, l, uSpots[i].color, diffuseColor, f0, rough, 1.0);
     }
 
     // The surroundings reflected on the surface: the sky's light (harmonics) or the flat ambient; sharp when glossy, soft when rough

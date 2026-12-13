@@ -310,6 +310,7 @@ public sealed class DebugUI : IDisposable
             g.Slider("Inner angle", spot.InnerAngle, 1f, 80f, v => spot.InnerAngle = v, "0");
             g.Slider("Outer angle", spot.OuterAngle, 1f, 89f, v => spot.OuterAngle = v, "0");
             g.Slider("Range", spot.Range, 1f, 80f, v => spot.Range = v, "0.0");
+            g.Check("Cast shadow", spot.CastShadow, v => spot.CastShadow = v);
             g.PopId();
         }
     }

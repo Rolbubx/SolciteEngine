@@ -690,6 +690,11 @@ scene.Spot = new SpotLight(position, direction) { InnerAngle = 15, OuterAngle = 
 scene.Sun  = new Sun { TimeOfDay = 16f };                                                    // see "The sun" below
 ```
 
+**Spot light shadows** — `new SpotLight(...) { CastShadow = true }` (or "Cast shadow" in the inspector): objects with
+`CastShadow` then block that light. Each shadow-casting spot costs one extra depth pass, rendered into a tile of a shared
+atlas (1024 x 1024 per spot, up to 4 spots). Point lights do not cast shadows. Custom shaders get 5 texture slots
+(unit 13 now holds the atlas).
+
 **Add a debug panel** — add a `DrawMyPanel()` method to `UI/DebugUI.cs` using `Gui` widgets (`g.Slider("Label", value, min, max, v => ...)`, `g.Button(...)`), and call it
 from `Draw`. It has access to `_window.Scene`, `_window.Camera` and `_window.Renderer`.
 
