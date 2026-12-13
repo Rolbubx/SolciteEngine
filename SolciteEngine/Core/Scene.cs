@@ -26,6 +26,9 @@ public sealed class Scene : IDisposable
 
     public IReadOnlyList<GameObject> Roots => _roots;
 
+    /// <summary>Where agents can walk (null until a <see cref="Scripting.NavMeshSurface"/> bakes it, or you call <see cref="NavMesh.Build(Scene, NavMeshSettings?)"/>).</summary>
+    public NavMesh? NavMesh { get; set; }
+
     /// <summary>Editable terrains in the scene (each is also a normal object in <see cref="Roots"/>).</summary>
     public IReadOnlyList<Terrain> Terrains => _terrains;
 

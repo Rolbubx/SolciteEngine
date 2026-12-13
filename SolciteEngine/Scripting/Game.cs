@@ -273,6 +273,12 @@ public sealed class Game
 
     public List<GameObject> FindByTag(string tag) => Scene.FindByTag(tag);
 
+    /// <summary>The scene's navigation mesh (see <see cref="NavMeshSurface"/>), or null if none was baked.</summary>
+    public NavMesh? NavMesh => Scene.NavMesh;
+
+    /// <summary>The shortest walkable path between two points on the navigation mesh (a failed path if there is no mesh).</summary>
+    public NavPath FindPath(Vector3 from, Vector3 to) => Scene.NavMesh?.FindPath(from, to) ?? NavPath.None;
+
     /// <summary>Height of the first solid surface straight below (x, z), or <paramref name="fallback"/> if there is none.</summary>
     public float GroundHeight(float x, float z, float fallback = 0f)
     {

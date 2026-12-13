@@ -22,11 +22,11 @@ Detailed documentation of the editor and the engine API. For installation, proje
 SolciteEngine/
   Program.cs            entry point: command line, editor or game start-up
   Core/                 window and render loop, scene graph, materials, models, lights, sky, clouds, water, terrain,
-                        grass, collisions, post-processing base classes
+                        grass, collisions, NavMesh (navigation mesh and pathfinding), post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
                         FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsaoEffect, TaaEffect, MotionBlurEffect, LensFlareEffect
   Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
-  Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, ScriptCompiler (Roslyn, editor only)
+  Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, NavMeshSurface and NavMeshAgent, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
   Editor/               the map editor, project launcher and loader, exporter (Compile), importers, gizmos
   Gui/                  the immediate-mode UI toolkit (SkiaSharp)
@@ -331,6 +331,49 @@ Scripts can have `string` settings (that is how a joint names its `Target`); the
 
 `Scene.Physics` is the simulation itself (`BodyCount`, `StaticCount`) and exists only while a Rigidbody (or a physics query)
 needs it. The MCP `attach_component` tool also attaches `Rigidbody` and the joints.
+
+## Navigation (navmesh)
+
+A **navigation mesh** tells agents where they can walk and finds the shortest way between two points, around walls and
+over steps and ramps. It is baked from the scene's colliders (anything solid, the terrain included), sized for your agents.
+
+1. Put a **`NavMeshSurface`** on any object (an empty "Navigation" object is fine) and set the agent size: `AgentRadius`,
+   `AgentHeight`, `StepHeight` (highest step they climb), `MaxSlope` (degrees) and `CellSize` (smaller = more exact, slower
+   to bake). It bakes when the scene starts. Tick `ShowMesh` to see the polygons as blue lines.
+2. Put a **`NavMeshAgent`** on what should walk (`Speed`, `TurnSpeed`, `StoppingDistance`, `FootOffset` = distance from the
+   object's origin to its feet) and send it somewhere:
+
+```csharp
+public class Wanderer : Script
+{
+    public override void OnUpdate(float dt)
+    {
+        var agent = Self.GetScript<NavMeshAgent>();
+        if (!agent.HasPath && Game.NavMesh?.RandomPoint() is { } spot) agent.SetDestination(spot);
+    }
+}
+```
+
+`SetDestination` returns false when there is no mesh or the point is too far from it; an unreachable destination sends the
+agent to the closest reachable point. `Stop()`, `Warp(position)`, `HasPath`, `RemainingDistance`, `Velocity`, `Path` and
+the `Arrived` event are there too. Agents and moving rigid bodies are left out of the bake (they do not block the mesh); a
+`Rigidbody` on an agent would fight it, so do not add one.
+
+The same queries are available without an agent, on `Game.NavMesh` (a `NavMesh`, null until baked):
+
+| Call | Returns |
+|---|---|
+| `Game.FindPath(from, to)` | a `NavPath`: `Status` (Complete, Partial, Failed), `Corners`, `Length` |
+| `mesh.TryGetNearestPoint(p, out point, maxDistance)` | the mesh point closest to `p` |
+| `mesh.IsOnMesh(p, tolerance)` | whether `p` is walkable |
+| `mesh.RandomPoint()` | a random walkable point (null if the mesh is empty) |
+
+`NavMeshSurface.Bake()` rebakes after the level changes (a wall that falls); `NavMesh.Build(scene, settings)` bakes by hand.
+
+How it works: the world is sampled on a grid (floors, and the bands that walls and ceilings take up); a cell is walkable if
+the slope, step height and headroom allow it and it is at least `AgentRadius` from any edge; walkable cells are merged into
+rectangles and linked to their neighbours; A* runs over the rectangles and the funnel algorithm pulls the path tight.
+Cells are sampled at their centre, so geometry thinner than `CellSize` (a fence) can slip through: keep `CellSize` below it.
 
 ## Game saves (`SolciteEngine.Player.Data`)
 
