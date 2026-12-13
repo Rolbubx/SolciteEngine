@@ -235,6 +235,12 @@ uniform sampler2D uPuddleReflection;
 uniform vec2 uScreenSize;
 uniform float uPuddleLevel;
 
+// Puddle objects placed in the scene
+uniform int uPlacedCount;
+uniform vec4 uPlacedCenter[16];   // xyz = middle, w = how far up and down it reaches
+uniform vec4 uPlacedShape[16];    // xy = radii, zw = direction of its X axis
+uniform vec4 uPlacedLook[16];     // x = reflection, y = how ragged the shore is
+
 float rainHash(vec2 p)
 {
     p = fract(p * vec2(123.34, 456.21));
@@ -511,6 +517,42 @@ void main()
         specColor = mix(specColor * (1.0 + 2.0 * wetAmt), vec3(1.5), puddle);
     }
 
+    // Placed puddles: water wherever a Puddle object meets ground that is flat enough to hold it
+    float placed = 0.0, placedDeep = 0.0, placedDamp = 0.0, placedMirror = 0.0;
+    if (uPlacedCount > 0)
+    {
+        vec3 up = normalize(fs.normal);
+        if (!gl_FrontFacing) up = -up;
+        float flatness = smoothstep(0.85, 0.97, up.y);
+        float wobble = puddleNoise(fs.worldPos.xz * 6.0) - 0.5;
+        float pixel = length(fwidth(fs.worldPos.xz));   // outside the loop: derivatives need uniform flow
+        for (int i = 0; i < uPlacedCount; ++i)
+        {
+            if (abs(fs.worldPos.y - uPlacedCenter[i].y) > uPlacedCenter[i].w) continue;
+            vec2 rel = fs.worldPos.xz - uPlacedCenter[i].xz;
+            vec2 side = uPlacedShape[i].zw;
+            vec2 local = vec2(dot(rel, side), dot(rel, vec2(-side.y, side.x)));
+            float d = length(local / uPlacedShape[i].xy) + wobble * uPlacedLook[i].y;
+            float edge = pixel / min(uPlacedShape[i].x, uPlacedShape[i].y) + 0.002;
+            float water = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, d)) * flatness;
+            if (water > placed) { placed = water; placedMirror = uPlacedLook[i].x; }
+            placedDeep = max(placedDeep, (1.0 - smoothstep(0.45, 1.0, d)) * flatness);
+            placedDamp = max(placedDamp, (1.0 - smoothstep(1.0, 1.25, d)) * flatness);
+        }
+    }
+    if (placedDamp > 0.0)
+    {
+        float damp = placedDamp * (1.0 - max(puddle, placed));
+        albedo *= (1.0 - 0.4 * damp) * mix(1.0, mix(0.62, 0.38, placedDeep), max(placed - puddle, 0.0));
+        vec2 slope = rainRipples(fs.worldPos.xz, uWeatherTime, uRainAmount);
+        n = normalize(mix(n, normalize(vec3(-slope.x * 1.6, 1.0, -slope.y * 1.6)), placed));
+        shin = mix(shin, 400.0, clamp(damp * 0.8 + placed, 0.0, 1.0));
+        specColor = mix(specColor * (1.0 + 2.0 * damp), vec3(1.5), placed);
+        wetAmt = max(wetAmt * (1.0 - placed), damp);
+        puddleDepth = max(puddleDepth, placedDeep * placed);
+        puddle = max(puddle, placed);
+    }
+
     // Wet sand: the band of shore the waves keep wet is darker and glossy
     float shoreWet = shoreWetness(fs.worldPos);
     if (shoreWet > 0.001)
@@ -613,7 +655,7 @@ void main()
         result += skyLight * fres * specAmount * occlusion * (1.0 - 0.5 * rough);
     }
 
-    if (uWetness > 0.001)
+    if (uWetness > 0.001 || puddle > 0.0)
     {
         // Water films mirror the sky: bright fog colour at the horizon, darker overhead, so ripples are visible
         // Water reflects only about 2% looking straight down and nearly everything at a grazing angle (Schlick's Fresnel)
@@ -663,5 +705,6 @@ void main()
     // (smooth and metallic = high). Alpha 1 (every other shader, blended objects) means "no screen-space reflection".
     float smoothness = 1.0 - rough;
     float mirrorness = uReflection >= 0.0 ? clamp(uReflection, 0.0, 1.0) : smoothness * smoothness * mix(0.2, 1.0, metallic);
+    mirrorness = mix(mirrorness, placedMirror, placed);   // the water's own setting wins over the ground's
     FragColor = vec4(result, base.a >= 0.999 ? 1.0 - mirrorness : base.a);
 }

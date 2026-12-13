@@ -19,7 +19,7 @@ public sealed partial class MapEditor
 
     private List<string>? _capture;   // while set, Say() also lands here (what a tool reports back)
 
-    private static readonly string[] ShapeNames = { "Cube", "Sphere", "Plane", "Cylinder", "Cone", "Capsule", "Torus" };
+    private static readonly string[] ShapeNames = { "Cube", "Sphere", "Plane", "Cylinder", "Cone", "Capsule", "Torus", "Puddle" };
 
     /// <summary>Starts the MCP server on <paramref name="port"/> (see <c>--mcp</c>).</summary>
     public void StartMcp(int port)
@@ -118,7 +118,7 @@ public sealed partial class MapEditor
             $"Adds an object to the open scene. type: {string.Join(", ", ShapeNames)}, PointLight or SpotLight.",
             Schema(new JsonObject
             {
-                ["type"] = Str("Cube, Sphere, Plane, Cylinder, Cone, Capsule, Torus, PointLight or SpotLight"),
+                ["type"] = Str("Cube, Sphere, Plane, Cylinder, Cone, Capsule, Torus, Puddle, PointLight or SpotLight"),
                 ["name"] = Str("Name of the object (made unique if taken)"),
                 ["properties"] = new JsonObject
                 {
@@ -252,9 +252,11 @@ public sealed partial class MapEditor
             "Cone" => Utils.Primitives.Cone(0.5f, 1f, 32),
             "Capsule" => Utils.Primitives.Capsule(0.35f, 1.5f, 24),
             "Torus" => Utils.Primitives.Torus(0.6f, 0.2f, 40, 20),
+            "Puddle" => Utils.Primitives.Cylinder(1f, 0.1f, 32),
             _ => throw new ArgumentException($"Unknown type '{type}'. Use {string.Join(", ", ShapeNames)}, PointLight or SpotLight."),
         };
         var obj = new GameObject(mesh, Vector3.Zero) { Name = ModelImporter.UniqueName(Scene, name) };
+        if (type.Equals("Puddle", StringComparison.OrdinalIgnoreCase)) MakePuddle(obj);
         try { ApplyProperties(obj, properties); }
         catch { obj.Destroy(); throw; }
         Scene.Add(obj);

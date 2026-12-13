@@ -766,10 +766,19 @@ public sealed partial class MapEditor : IDisposable
         {
             Name = ModelImporter.UniqueName(Scene, item.Name),
         };
+        if (item.Kind == "puddle") MakePuddle(obj);
         Scene.Add(obj);
         Selected = obj;
         Say($"Added {obj.Name}.");
         return obj;
+    }
+
+    /// <summary>A puddle marker: no collision or shadow, and the component that wets the ground it touches.</summary>
+    private static void MakePuddle(GameObject obj)
+    {
+        obj.Collision = CollisionMode.None;
+        obj.CastShadow = false;
+        obj.AddScript<Scripting.Puddle>();
     }
 
     /// <summary>A primitive with a Rigidbody, a little above the point in front of the camera: press Play and it falls.</summary>

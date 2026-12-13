@@ -570,7 +570,7 @@ public sealed partial class MapEditor
         var front = _window.Camera.Position + _window.Camera.Front * 6f;
 
         g.SeparatorText("3D object");
-        foreach (var item in Primitives)
+        foreach (var item in Primitives.Where(i => i.Kind == "primitive"))
             if (g.MenuItem(item.Name + "##create", icon: item.Name == "Sphere" ? IconKind.Sphere : IconKind.Cube)) Spawn(item, front);
 
         g.SeparatorText("World");
@@ -578,6 +578,7 @@ public sealed partial class MapEditor
         if (g.MenuItem("Spot light", icon: IconKind.Light)) AddSpotLight();
         if (g.MenuItem("Reflection probe", icon: IconKind.Sphere)) AddReflectionProbe();
         if (g.MenuItem("Water (lake)", icon: IconKind.Water)) AddWater();
+        if (g.MenuItem("Puddle##world", icon: IconKind.Water)) Spawn(Primitives.First(i => i.Kind == "puddle"), front);
         if (g.MenuItem("Terrain", "T", icon: IconKind.Terrain))
         {
             // One terrain per scene: create it if there is none, otherwise pick it up for sculpting.

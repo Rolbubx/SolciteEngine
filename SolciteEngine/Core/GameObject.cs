@@ -524,10 +524,14 @@ public sealed class GameObject
         }
     }
 
+    /// <summary>True for a puddle marker: the ground shows the water, the object itself is not drawn.</summary>
+    internal bool IsPuddle => GetScript<Scripting.Puddle>() != null;
+
     /// <summary>Draws with the lit shader; frame uniforms (camera, lights) must already be set.</summary>
     public void Draw(Camera camera, Shader shader, bool forceWireframe = false)
     {
         if (!Visible || !Enabled || IsDestroyed) return;
+        if (IsPuddle && !forceWireframe) return;   // the selection outline still draws
 
         var world = Transform.WorldMatrix;
         shader.SetMatrix4("uModel", world);
@@ -563,7 +567,7 @@ public sealed class GameObject
     /// <summary>Flat-colour draw for the basic view. Returns the next colour number.</summary>
     public int DrawBasic(Shader shader, int colorIndex)
     {
-        if (!Visible || !Enabled || IsDestroyed) return colorIndex;
+        if (!Visible || !Enabled || IsDestroyed || IsPuddle) return colorIndex;
         shader.SetMatrix4("uModel", Transform.WorldMatrix);
         if (CullFace) GL.Enable(EnableCap.CullFace);
         else GL.Disable(EnableCap.CullFace);
@@ -590,7 +594,7 @@ public sealed class GameObject
     /// <summary>Depth-only draw, whatever the shadow setting (also used to find what reflections may show).</summary>
     internal void DrawDepth(Shader depthShader)
     {
-        if (!Visible || !Enabled || IsDestroyed) return;
+        if (!Visible || !Enabled || IsDestroyed || IsPuddle) return;
         depthShader.SetMatrix4("uModel", Transform.WorldMatrix);
         var pose = Pose;
         var parts = _model.Parts;

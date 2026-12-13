@@ -19,6 +19,8 @@ public sealed class Renderer : IDisposable
     private const int MaxCausticWaters = 4;
 
     private readonly List<GameObject> _visible = new();
+    private const int MaxPuddles = 16;   // the size of the arrays in lit.frag
+    private readonly List<(float distance, GameObject obj, Scripting.Puddle puddle)> _puddles = new();
     private readonly List<GameObject> _opaque = new();
     private readonly List<GameObject> _transparent = new();
     private readonly List<GameObject> _overlay = new();
@@ -234,6 +236,7 @@ public sealed class Renderer : IDisposable
         if (scene.Skybox?.Physical?.Clouds is { } skyClouds) skyClouds.QualityScale = CloudQuality;
         Custom.Update(AverageFrameTime);
         scene.CollectEnabled(_visible);
+        CollectPuddles(camera);
         Classify(camera);
         if (OcclusionCulling) _occlusion.BeginFrame();
 
@@ -814,6 +817,36 @@ public sealed class Renderer : IDisposable
         GL.ActiveTexture(TextureUnit.Texture0);
     }
 
+    private void CollectPuddles(Camera camera)
+    {
+        _puddles.Clear();
+        foreach (var obj in _visible)
+            if (obj.Visible && obj.GetScript<Scripting.Puddle>() is { Enabled: true } puddle)
+                _puddles.Add(((obj.Bounds.Center - camera.Position).LengthSquared, obj, puddle));
+        if (_puddles.Count > MaxPuddles) _puddles.Sort((a, b) => a.distance.CompareTo(b.distance));
+    }
+
+    private void SetPuddleUniforms(Shader shader)
+    {
+        int count = Math.Min(_puddles.Count, MaxPuddles);
+        shader.SetInt("uPlacedCount", count);
+        for (int i = 0; i < count; i++)
+        {
+            var (_, obj, puddle) = _puddles[i];
+            var world = obj.Transform.WorldMatrix;
+            var bounds = obj.Bounds;
+            var scale = world.ExtractScale();
+            var half = obj.Model.Bounds.Extents;
+            var side = new Vector2(world.M11, world.M13);   // where the local X axis points on the ground
+            side = side.LengthSquared > 1e-8f ? Vector2.Normalize(side) : Vector2.UnitX;
+            shader.SetVector4($"uPlacedCenter[{i}]", new Vector4(bounds.Center, bounds.Size.Y * 0.5f + MathF.Max(puddle.Reach, 0f)));
+            shader.SetVector4($"uPlacedShape[{i}]", new Vector4(
+                MathF.Max(half.X * scale.X, 0.01f), MathF.Max(half.Z * scale.Z, 0.01f), side.X, side.Y));
+            shader.SetVector4($"uPlacedLook[{i}]", new Vector4(
+                MathUtil.Clamp(puddle.Reflection, 0f, 1f), MathUtil.Clamp(puddle.Irregularity, 0f, 1f), 0f, 0f));
+        }
+    }
+
     private void Classify(Camera camera)
     {
         _opaque.Clear();
@@ -1102,6 +1135,7 @@ public sealed class Renderer : IDisposable
         SetFogUniforms(shader, scene);
         shader.SetFloat("uCloudStorm", scene.Storm);
         shader.SetFloat("uWetness", scene.Wetness);
+        SetPuddleUniforms(shader);
         shader.SetFloat("uRainAmount", scene.RainAmount);
         shader.SetFloat("uWeatherTime", scene.WeatherTime);
         shader.SetVector2("uScreenSize", new Vector2(_width, _height));

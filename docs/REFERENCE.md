@@ -359,6 +359,13 @@ Screen-space reflections show only the objects that have **Cast Reflection** tic
 How strongly a surface mirrors them is its **Reflection** slider (Inspector > Material, or `obj.Material.Reflection`): 0 = none, 1 = mirror, -1 = automatic from Metallic and Roughness.
 Water, wet-ground puddles and reflection probes are not affected by these two settings.
 
+## Puddles
+
+Place a **Puddle** (Project panel > Shapes, or the Add menu > World). Where it touches flat ground, that ground turns wet and reflective.
+Move it to move the water, scale X and Z to resize it. In the Inspector, the Puddle component has **Reflection**, **Reach** (how far the
+ground may be above or below the object) and **Irregularity** (how ragged the shore is). Like other reflective surfaces it mirrors the
+objects that have **Cast Reflection** ticked, plus the sky. Up to 16 show at once.
+
 ## Skeletal animation
 
 Import a model with bones and animations (FBX, glTF/GLB or DAE, from Mixamo or Blender for instance) and its animations come
