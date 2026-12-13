@@ -7,7 +7,7 @@ namespace SolciteEngine.Core;
 /// <summary>GPU mesh (VAO/VBO/EBO). A CPU copy of the data is kept for picking.</summary>
 public sealed class Mesh : IDisposable
 {
-    private int _vao, _vbo, _ebo, _skinVbo;
+    private int _vao, _vbo, _ebo;
     private bool _disposed;
 
     /// <summary>
@@ -17,21 +17,22 @@ public sealed class Mesh : IDisposable
     public static bool Headless { get; set; }
 
     public Vertex[] Vertices { get; }
-
-    /// <summary>Bone indices and weights per vertex for an animated model (null for ordinary meshes).</summary>
-    public SkinVertex[]? Skin { get; }
     public uint[] Indices { get; }
     public PrimitiveType PrimitiveType { get; }
     public Aabb Bounds { get; private set; }
+
+    /// <summary>Bone influences of every vertex (null for a mesh that is not skinned). See <see cref="SetSkin"/>.</summary>
+    public MeshSkin? Skin { get; private set; }
+
+    private int _skinVbo;
 
     /// <summary>Where this mesh came from, as C# code that recreates it (e.g. "Primitives.Cube(1f)"); null if unknown.</summary>
     public string? Origin { get; set; }
 
     public Mesh(Vertex[] vertices, uint[] indices, PrimitiveType primitiveType = PrimitiveType.Triangles,
-        bool generateTangents = false, SkinVertex[]? skin = null)
+        bool generateTangents = false)
     {
         Vertices = vertices;
-        Skin = skin;
         Indices = indices;
         PrimitiveType = primitiveType;
 
@@ -107,17 +108,24 @@ public sealed class Mesh : IDisposable
         Attribute(3, 3, nameof(Vertex.Tangent), stride);
         Attribute(4, 4, nameof(Vertex.Color), stride);
 
-        if (Skin != null)
-        {
-            _skinVbo = GL.GenBuffer();
-            GL.BindBuffer(BufferTarget.ArrayBuffer, _skinVbo);
-            GL.BufferData(BufferTarget.ArrayBuffer, Skin.Length * SkinVertex.SizeInBytes, Skin, BufferUsageHint.StaticDraw);
-            GL.EnableVertexAttribArray(6);
-            GL.VertexAttribPointer(6, 4, VertexAttribPointerType.Float, false, SkinVertex.SizeInBytes, 0);
-            GL.EnableVertexAttribArray(7);
-            GL.VertexAttribPointer(7, 4, VertexAttribPointerType.Float, false, SkinVertex.SizeInBytes, 16);
-        }
+        GL.BindVertexArray(0);
+    }
 
+    /// <summary>Makes this a skinned mesh: the GPU moves its vertices with the bones of the object's <see cref="SkeletonPose"/>.</summary>
+    public void SetSkin(MeshSkin skin)
+    {
+        if (skin.Vertices.Length != Vertices.Length) throw new ArgumentException("The skin needs one entry per vertex.", nameof(skin));
+        Skin = skin;
+        if (Headless) return;
+
+        GL.BindVertexArray(_vao);
+        _skinVbo = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _skinVbo);
+        GL.BufferData(BufferTarget.ArrayBuffer, skin.Vertices.Length * VertexSkin.SizeInBytes, skin.Vertices, BufferUsageHint.StaticDraw);
+        GL.EnableVertexAttribArray(5);
+        GL.VertexAttribPointer(5, 4, VertexAttribPointerType.Float, false, VertexSkin.SizeInBytes, 0);
+        GL.EnableVertexAttribArray(6);
+        GL.VertexAttribPointer(6, 4, VertexAttribPointerType.Float, false, VertexSkin.SizeInBytes, 16);
         GL.BindVertexArray(0);
     }
 

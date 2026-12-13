@@ -145,6 +145,8 @@ public sealed class Window : GameWindow
         Log.Info($"OpenGL {GL.GetString(StringName.Version)} | {GL.GetString(StringName.Renderer)}");
 
         VSync = UncappedFps ? VSyncMode.Off : VSyncMode.On;
+        MountAssetPack();   // before anything loads an asset (the splash picture, the icon...)
+        LoadWindowIcon();
 
         var fb = FramebufferSize;
         Renderer = new Renderer(Path.Combine(AppContext.BaseDirectory, "Shaders"), fb.X, fb.Y);
@@ -157,7 +159,13 @@ public sealed class Window : GameWindow
         Viewport = new UiRect(0f, 0f, ClientSize.X, ClientSize.Y);
 
         // The start-up screen (logo, like other engines) first; smoke tests with --frames skip it.
-        if (_maxFrames == 0) { _splash = Stopwatch.StartNew(); return; }
+        if (_maxFrames == 0 && Splash.IsActive)
+        {
+            if (Splash.Mode == Scripting.SplashMode.Image) LoadSplashImage();
+            _splash = Stopwatch.StartNew();
+            _splashFirstFrame = true;
+            return;
+        }
         AfterSplash();
     }
 
@@ -175,8 +183,85 @@ public sealed class Window : GameWindow
 #endif
     }
 
-    private const double SplashSeconds = 2.0;
+    /// <summary>The game's start-up screen (<c>Game.SplashScreen</c> in scripts). The editor shows its own, blocking, one.</summary>
+    public Scripting.SplashScreen Splash { get; } = new();
     private Stopwatch? _splash;
+    private bool _splashFirstFrame;
+    private SkiaSharp.SKImage? _splashImage;
+
+    /// <summary>The editor builds the game (the Build window's button) as soon as it is open, then closes: <c>--build-game</c>.</summary>
+    public bool BuildGameAndExit { get; set; }
+
+    /// <summary>Unpack the asset pack in the background while the game runs (Build window: "Unpack in the background").</summary>
+    public bool PackPrefetch { get; set; } = true;
+
+    /// <summary>Opens Assets.pak beside the executable, if the game was built with one: files are then unpacked when first asked for.</summary>
+    private void MountAssetPack()
+    {
+        if (IsEditor) return;
+        string file = Path.Combine(AppContext.BaseDirectory, AssetPack.FileName);
+        if (!File.Exists(file)) return;
+
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string root = Path.Combine(string.IsNullOrEmpty(local) ? Path.GetTempPath() : local, "SolciteEngine", "pakcache");
+
+        string name = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "game";   // the exe's name (the pack's cache is named after it)
+        var pack = AssetPack.Open(file, root, name);
+        if (pack == null) return;
+        ModelCache.Pack = pack;
+        Log.Info($"Asset pack: {pack.Count} files, {pack.TotalLength / 1048576.0:0.#} MB unpacked on demand into {pack.CacheFolder}.");
+        if (PackPrefetch) pack.StartPrefetch();
+    }
+
+    /// <summary>The game's window icon (a png under Assets/Game), set by the generated game before <c>Run()</c>.</summary>
+    public string IconPath { get; set; } = "";
+
+    private void LoadWindowIcon()
+    {
+        if (IsEditor || IconPath.Length == 0) return;
+        try
+        {
+            string file = ModelCache.ResolvePath(IconPath);
+            if (!File.Exists(file)) return;
+            using var image = SkiaSharp.SKImage.FromEncodedData(file);
+            if (image == null) return;
+            var pixels = new byte[image.Width * image.Height * 4];
+            var info = new SkiaSharp.SKImageInfo(image.Width, image.Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul);
+            var pin = System.Runtime.InteropServices.GCHandle.Alloc(pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+            try
+            {
+                if (image.ReadPixels(info, pin.AddrOfPinnedObject(), image.Width * 4, 0, 0))
+                    Icon = new OpenTK.Windowing.Common.Input.WindowIcon(new OpenTK.Windowing.Common.Input.Image(image.Width, image.Height, pixels));
+            }
+            finally { pin.Free(); }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Window icon '{IconPath}' could not be read: {e.Message}");
+        }
+    }
+
+    /// <summary>Reads the game's own splash picture; without a readable one the default splash is shown.</summary>
+    private void LoadSplashImage()
+    {
+        try
+        {
+            string file = ModelCache.ResolvePath(Splash.ImagePath);
+            if (File.Exists(file)) _splashImage = SkiaSharp.SKImage.FromEncodedData(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _splashImage = null;
+        }
+        if (_splashImage == null) Log.Warn($"Splash image '{Splash.ImagePath}' could not be read: showing the default splash.");
+    }
+
+    private void EndSplash()
+    {
+        _splash = null;
+        _splashImage?.Dispose();
+        _splashImage = null;
+    }
 
 #if !GAME
     /// <summary>After the setup: the project launcher, or straight to the project when one was given.</summary>
@@ -223,6 +308,9 @@ public sealed class Window : GameWindow
     protected override void OnUnload()
     {
         base.OnUnload();
+        EndSplash();
+        ModelCache.Pack?.Dispose();
+        ModelCache.Pack = null;
         AudioEngine.Shutdown();
         Editor?.Dispose();
         DebugUI.Dispose();
@@ -298,16 +386,23 @@ public sealed class Window : GameWindow
 
         Ui.Begin(dt);
         Viewport = new UiRect(0f, 0f, ClientSize.X, ClientSize.Y);
-        if (_splash != null)
+        if (_splash != null && (IsEditor || _splashFirstFrame))
         {
+            // The editor waits here for the whole splash. The game shows one frame of it, then starts underneath it
+            // (see below) so that scripts can end it with Game.SplashScreen.IsActive = false.
             double t = _splash.Elapsed.TotalSeconds;
-            var g = Ui.Gui;
-            if (g.Begin("Splash", Viewport, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll))
-                g.DrawSplash(Viewport, t < 1.0 ? "Loading engine..." : "Loading assets...", (float)(t / SplashSeconds), 1f, (float)t);
-            g.End();
+            DrawSplash(t, 1f);
             Ui.End();
             SwapBuffers();
-            if (t >= SplashSeconds) { _splash = null; AfterSplash(); }
+            if (IsEditor)
+            {
+                if (t >= Splash.Duration || !Splash.IsActive) { EndSplash(); AfterSplash(); }
+            }
+            else
+            {
+                _splashFirstFrame = false;
+                AfterSplash();
+            }
             return;
         }
 #if !GAME
@@ -345,6 +440,12 @@ public sealed class Window : GameWindow
         if (Editor != null) Editor.Draw(dt);
         else DebugUI.Draw(dt);
         GameUi.Draw(Ui.Gui, Viewport, interactive: Editor == null || Editor.Playing);
+        if (_splash != null)
+        {
+            double t = _splash.Elapsed.TotalSeconds;
+            if (!Splash.IsActive || t >= Splash.Duration) EndSplash();
+            else DrawSplash(t, (float)Math.Clamp((Splash.Duration - t) / 0.4, 0, 1));   // fades out over its last 0.4 s
+        }
 
         ApplyViewport();
 
@@ -363,9 +464,24 @@ public sealed class Window : GameWindow
 #endif
         if (_maxFrames > 0 && ++_frameCount >= _maxFrames)
         {
-            Log.Info($"Smoke test: {_frameCount} frames in {_clock.Elapsed.TotalSeconds:0.0} s = {_frameCount / _clock.Elapsed.TotalSeconds:0} fps average.");
+            Log.Info($"Smoke test: {_frameCount} frames in {_clock.Elapsed.TotalSeconds:0.0} s = {_frameCount / _clock.Elapsed.TotalSeconds:0} fps average. Last frame: {Renderer.ObjectsDrawn} drawn, {Renderer.ObjectsCulled} off screen, {Renderer.ObjectsOccluded} hidden behind others ({Renderer.Occlusion.ObjectsTested} tested).");
             Close();
         }
+    }
+
+    private void DrawSplash(double t, float fade)
+    {
+        var g = Ui.Gui;
+        if (_splashImage != null)
+        {
+            if (g.Begin("Splash", Viewport, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll)) g.DrawSplashImage(Viewport, _splashImage, fade);
+            g.End();
+            return;
+        }
+        string status = Splash.Status ?? (t < 1.0 ? "Loading engine..." : "Loading assets...");
+        if (g.Begin("Splash", Viewport, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll))
+            g.DrawSplash(Viewport, status, (float)Math.Clamp(t / Math.Max(0.01f, Splash.Duration), 0, 1), fade, (float)t);
+        g.End();
     }
 
     /// <summary>Writes what is in the back buffer (the finished frame) to a PNG file.</summary>

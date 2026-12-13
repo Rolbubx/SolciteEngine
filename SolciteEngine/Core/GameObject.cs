@@ -58,11 +58,6 @@ public sealed class GameObject
     public IReadOnlyList<GameObject> Children => _children;
     public Model Model => _model;
 
-    private Animator? _animator;
-
-    /// <summary>Plays the animations of the model (null if the model has none): <c>Self.Animator?.Play("Run")</c>.</summary>
-    public Animator? Animator => _animator ??= _model.Skeleton != null && _model.Clips.Count > 0 ? new Animator(_model) : null;
-
     /// <summary>Behaviour hook: called every frame with the object and the frame time.</summary>
     public Action<GameObject, float>? OnUpdate { get; set; }
 
@@ -200,17 +195,17 @@ public sealed class GameObject
     // ---- bounds ----------------------------------------------------------------------------------
 
     /// <summary>World-space AABB of the model under the current transform.</summary>
-    public Aabb Bounds => _model.Bounds.Transformed(Transform.WorldMatrix);
+    public Aabb Bounds => _model.AnimatedBounds.Transformed(Transform.WorldMatrix);
 
     public BoundingSphere BoundingSphere
     {
         get
         {
             var world = Transform.WorldMatrix;
-            var center = Vector3.TransformPosition(_model.Bounds.Center, world);
+            var center = Vector3.TransformPosition(_model.AnimatedBounds.Center, world);
             var s = world.ExtractScale();
             float maxScale = MathF.Max(MathF.Abs(s.X), MathF.Max(MathF.Abs(s.Y), MathF.Abs(s.Z)));
-            return new BoundingSphere(center, _model.Bounds.Extents.Length * maxScale);
+            return new BoundingSphere(center, _model.AnimatedBounds.Extents.Length * maxScale);
         }
     }
 
@@ -413,7 +408,6 @@ public sealed class GameObject
         if (!Enabled || IsDestroyed) return;
         if (Scene is { Simulate: false }) return; // the editor pauses the world while you edit it
 
-        _animator?.Update(deltaTime);
         OnUpdate?.Invoke(this, deltaTime);
         RunScripts(deltaTime);
 
@@ -546,10 +540,13 @@ public sealed class GameObject
         bool wire = Wireframe || forceWireframe;
         if (wire) GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
 
-        foreach (var part in _model.Parts)
+        var pose = Pose;
+        var parts = _model.Parts;
+        for (int i = 0; i < parts.Count; i++)
         {
+            var part = parts[i];
             ApplyMaterial(shader, part.Material);
-            shader.SetSkinning(part.Mesh.Skin != null ? Animator : null);
+            ApplySkin(shader, pose, i, part.Mesh);
             part.Mesh.Draw();
         }
 
@@ -563,13 +560,15 @@ public sealed class GameObject
         shader.SetMatrix4("uModel", Transform.WorldMatrix);
         if (CullFace) GL.Enable(EnableCap.CullFace);
         else GL.Disable(EnableCap.CullFace);
-        foreach (var part in _model.Parts)
+        var pose = Pose;
+        for (int i = 0; i < _model.Parts.Count; i++)
         {
+            var part = _model.Parts[i];
             // Golden-ratio hues: neighbouring numbers get clearly different colours
             float hue = colorIndex++ * 0.618034f % 1f;
             var color = Color4.FromHsv(new Vector4(hue, 0.45f, 0.85f, 1f));
             shader.SetVector3("uFlatColor", new Vector3(color.R, color.G, color.B));
-            shader.SetSkinning(part.Mesh.Skin != null ? Animator : null);
+            ApplySkin(shader, pose, i, part.Mesh);
             part.Mesh.Draw();
         }
         return colorIndex;
@@ -580,9 +579,12 @@ public sealed class GameObject
     {
         if (!Visible || !Enabled || IsDestroyed || !CastShadow) return;
         depthShader.SetMatrix4("uModel", Transform.WorldMatrix);
-        foreach (var part in _model.Parts)
+        var pose = Pose;
+        var parts = _model.Parts;
+        for (int i = 0; i < parts.Count; i++)
         {
-            depthShader.SetSkinning(part.Mesh.Skin != null ? Animator : null);
+            var part = parts[i];
+            ApplySkin(depthShader, pose, i, part.Mesh);
             var diffuse = Material.DiffuseMap ?? part.Material.DiffuseMap;
             depthShader.SetBool("uCutout", diffuse != null);
             if (diffuse != null)
@@ -593,6 +595,18 @@ public sealed class GameObject
             }
             part.Mesh.Draw();
         }
+    }
+
+    /// <summary>The pose of an object whose model has bones or animated parts (null for a static model). An <see cref="Scripting.Animator"/> moves it.</summary>
+    public SkeletonPose? Pose => _model.Skeleton == null ? null : _pose ??= new SkeletonPose(_model);
+
+    private SkeletonPose? _pose;
+
+    private static void ApplySkin(Shader shader, SkeletonPose? pose, int part, Mesh mesh)
+    {
+        var bones = pose != null && mesh.Skin != null ? pose.BonesOf(part) : null;
+        shader.SetSkinned(bones != null);
+        if (bones != null) shader.SetMatrix4Array("uBones", bones, mesh.Skin!.BoneNodes.Length);
     }
 
     private void ApplyMaterial(Shader shader, Material part)
@@ -614,6 +628,21 @@ public sealed class GameObject
         BindMap(shader, diffuse, TextureUnit.Texture0, "uHasDiffuse");
         BindMap(shader, specular, TextureUnit.Texture1, "uHasSpecular");
         BindMap(shader, normal, TextureUnit.Texture2, "uHasNormal");
+
+        // PBR. Unset values (-1) fall back to the model's, then to a default; roughness is derived from the shininess
+        // so a scene made before PBR keeps its look.
+        float metallic = Material.Metallic >= 0f ? Material.Metallic : MathF.Max(part.Metallic, 0f);
+        float roughness = Material.Roughness >= 0f ? Material.Roughness
+            : part.Roughness >= 0f ? part.Roughness
+            : MathF.Sqrt(2f / (Material.Shininess + 2f));
+        shader.SetFloat("uMetallic", metallic);
+        shader.SetFloat("uRoughness", roughness);
+        BindMap(shader, Material.MetallicRoughnessMap ?? part.MetallicRoughnessMap, TextureUnit.Texture4, "uHasMR");
+        BindMap(shader, Material.OcclusionMap ?? part.OcclusionMap, TextureUnit.Texture6, "uHasAO");
+        var emissiveMap = Material.EmissiveMap ?? part.EmissiveMap;
+        BindMap(shader, emissiveMap, TextureUnit.Texture15, "uHasEmissive");
+        var emissive = MathUtil.ToLinear(Material.Emissive) + MathUtil.ToLinear(part.Emissive);
+        shader.SetVector3("uEmissive", emissive * (Material.EmissiveIntensity * part.EmissiveIntensity));
     }
 
     // Opaque surfaces only lose pixels that are almost fully clear. Blended ones only lose the fully clear pixels, so soft alpha still fades.

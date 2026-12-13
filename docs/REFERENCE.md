@@ -22,11 +22,11 @@ Detailed documentation of the editor and the engine API. For installation, proje
 SolciteEngine/
   Program.cs            entry point: command line, editor or game start-up
   Core/                 window and render loop, scene graph, materials, models, lights, sky, clouds, water, terrain,
-                        grass, collisions, post-processing base classes
+                        grass, collisions, NavMesh (navigation mesh and pathfinding), Skeleton, AnimationClip and SkeletonPose (skeletal animation), post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
-                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect
+                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsrEffect, SsaoEffect, ContactShadowsEffect, TaaEffect, MotionBlurEffect, LensFlareEffect
   Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
-  Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, ScriptCompiler (Roslyn, editor only)
+  Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, NavMeshSurface and NavMeshAgent, Animator, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
   Editor/               the map editor, project launcher and loader, exporter (Compile), importers, gizmos
   Gui/                  the immediate-mode UI toolkit (SkiaSharp)
@@ -184,35 +184,6 @@ scene.OverlapSphere(center, radius);                                // which sol
 obj.OnCollision = (self, other, normal) => { ... };                 // and scripts get OnCollision(other, normal)
 ```
 
-## Skeletal animation
-
-A model with animations (FBX, glTF/GLB with a skeleton or animated nodes) imports its bones and clips; static models
-are unchanged. `Self.Animator` is null if the model has no animation, so use `?.`:
-
-```csharp
-public class Walker : Script
-{
-    public override void OnStart() => Self.Animator?.Play("Idle");
-
-    public override void OnUpdate(float dt)
-    {
-        bool moving = Game.IsKeyDown(Keys.W);
-        Self.Animator?.Play(moving ? "Run" : "Idle");   // cross-fades over 0.2 s; does nothing if already playing
-    }
-}
-```
-
-| Member | Effect |
-|---|---|
-| `Play(name, loop = true, fadeSeconds = 0.2f)` | Starts a clip (exact name, the part after `\|` of an FBX name like `Armature\|Walk`, or a substring); false if there is none |
-| `Stop()` | Back to the bind pose |
-| `Clips`, `Current`, `IsPlaying` | The clip names, the playing clip, whether it is still advancing (a non-looping clip holds its last frame) |
-| `Speed`, `Time`, `Duration` | Playback speed (0 pauses, negative plays backwards), position and length in seconds |
-
-Skinning runs on the GPU (up to 128 bones, 4 per vertex) in the lit and shadow shaders, so custom shaders and shadows
-work on animated objects. Limits: the culling box and the collisions use the bind pose, and a mesh used by several
-nodes follows the first one only. Animations run while the scene runs (not while you edit).
-
 ## Scripts
 
 A script is a C# class in `Scripts/` that inherits `Script`; attach it to any object in the Inspector or with
@@ -271,6 +242,27 @@ included (`Spin`, `PlayerController`, `GameCamera`). In the editor scripts are c
 (`Microsoft.CodeAnalysis.CSharp`; only the editor uses it) when you press Compile or save a script file, and the new version replaces the old one on every object, keeping its settings. The game build compiles the
 same files normally. Scripts only run while the editor is playing (always in the game). A script that throws is
 disabled and the error is logged.
+
+### The start-up screen (`Game.SplashScreen`)
+
+The shipped game opens with the SolciteEngine splash (logo, status line, progress bar). The game starts underneath it,
+so a script can end or shorten it:
+
+```csharp
+public override void OnStart()
+{
+    Game.SplashScreen.IsActive = false;   // gone at once (it cannot come back)
+    // Game.SplashScreen.Duration = 0.5f; // or keep it for 0.5 s only (default 2 s, counted from the window opening)
+    // Game.SplashScreen.Status = "Welcome"; // replaces "Loading engine..." / "Loading assets..."
+}
+```
+
+The splash itself is chosen in the editor's **Build** window (the engine's, your own picture, or none), which also
+sets the compilation type; see the README. A script's `Game.SplashScreen` then adjusts it at run time.
+
+The first frame of the splash is always drawn (the window needs something while the game loads), then it disappears
+when a script turns it off. `--nosplash` on the command line starts the game without it at all. The editor has its own
+start-up screen and ignores `Game.SplashScreen`.
 
 ## Rigid-body physics (BepuPhysics)
 
@@ -360,6 +352,89 @@ Scripts can have `string` settings (that is how a joint names its `Target`); the
 
 `Scene.Physics` is the simulation itself (`BodyCount`, `StaticCount`) and exists only while a Rigidbody (or a physics query)
 needs it. The MCP `attach_component` tool also attaches `Rigidbody` and the joints.
+
+## Skeletal animation
+
+Import a model with bones and animations (FBX, glTF/GLB or DAE, from Mixamo or Blender for instance) and its animations come
+with it: put an **`Animator`** on the object and press Play. The skinning (bending the mesh with its bones) runs on the GPU,
+shadows and reflections included. Models without bones load exactly as before; a model with only animated parts (a fan, a door)
+keeps its node tree so its animation plays too.
+
+| Setting | |
+|---|---|
+| `Clip` | the animation played at start (empty: the first one) |
+| `Speed`, `Loop`, `Paused` | playback; a negative speed plays backwards |
+| `FadeTime` | seconds spent blending when you switch clips |
+| `PlayOnStart` | start `Clip` when the scene starts |
+
+```csharp
+public class Hero : Script
+{
+    public override void OnStart()
+    {
+        var animator = Self.GetScript<Animator>();
+        animator.AddEvent("Run", 0.25f, () => Game.Log("left foot"));   // runs whenever the clip passes 0.25 s
+        animator.ClipFinished += clip => { if (clip == "Attack") animator.Play("Idle"); };
+    }
+
+    public override void OnUpdate(float dt)
+    {
+        var animator = Self.GetScript<Animator>();
+        if (Game.IsKeyDown(Keys.Space)) animator.Play("Attack", loop: false);
+        else if (animator.CurrentClip != "Attack" || !animator.IsPlaying) animator.Play(Game.IsKeyDown(Keys.W) ? "Run" : "Idle");
+    }
+}
+```
+
+`Play(name, fade, loop)` cross-fades from the clip playing (asking for the one already playing does nothing); `Stop()` returns
+to the rest pose, `Seek(seconds)` jumps, `Clips` lists the names, `CurrentClip`, `Time`, `NormalizedTime` and `IsPlaying` tell
+where it is. `TryGetBonePosition("RightHand", out var position)` gives a bone's world position (to hang a weapon on it).
+
+Limits: at most 128 bones per mesh and 4 bones per vertex; culling uses a generous box around the model (arms swing out of
+its rest shape); clicking an animated object in the editor picks its rest shape.
+
+## Navigation (navmesh)
+
+A **navigation mesh** tells agents where they can walk and finds the shortest way between two points, around walls and
+over steps and ramps. It is baked from the scene's colliders (anything solid, the terrain included), sized for your agents.
+
+1. Put a **`NavMeshSurface`** on any object (an empty "Navigation" object is fine) and set the agent size: `AgentRadius`,
+   `AgentHeight`, `StepHeight` (highest step they climb), `MaxSlope` (degrees) and `CellSize` (smaller = more exact, slower
+   to bake). It bakes when the scene starts. Tick `ShowMesh` to see the polygons as blue lines.
+2. Put a **`NavMeshAgent`** on what should walk (`Speed`, `TurnSpeed`, `StoppingDistance`, `FootOffset` = distance from the
+   object's origin to its feet) and send it somewhere:
+
+```csharp
+public class Wanderer : Script
+{
+    public override void OnUpdate(float dt)
+    {
+        var agent = Self.GetScript<NavMeshAgent>();
+        if (!agent.HasPath && Game.NavMesh?.RandomPoint() is { } spot) agent.SetDestination(spot);
+    }
+}
+```
+
+`SetDestination` returns false when there is no mesh or the point is too far from it; an unreachable destination sends the
+agent to the closest reachable point. `Stop()`, `Warp(position)`, `HasPath`, `RemainingDistance`, `Velocity`, `Path` and
+the `Arrived` event are there too. Agents and moving rigid bodies are left out of the bake (they do not block the mesh); a
+`Rigidbody` on an agent would fight it, so do not add one.
+
+The same queries are available without an agent, on `Game.NavMesh` (a `NavMesh`, null until baked):
+
+| Call | Returns |
+|---|---|
+| `Game.FindPath(from, to)` | a `NavPath`: `Status` (Complete, Partial, Failed), `Corners`, `Length` |
+| `mesh.TryGetNearestPoint(p, out point, maxDistance)` | the mesh point closest to `p` |
+| `mesh.IsOnMesh(p, tolerance)` | whether `p` is walkable |
+| `mesh.RandomPoint()` | a random walkable point (null if the mesh is empty) |
+
+`NavMeshSurface.Bake()` rebakes after the level changes (a wall that falls); `NavMesh.Build(scene, settings)` bakes by hand.
+
+How it works: the world is sampled on a grid (floors, and the bands that walls and ceilings take up); a cell is walkable if
+the slope, step height and headroom allow it and it is at least `AgentRadius` from any edge; walkable cells are merged into
+rectangles and linked to their neighbours; A* runs over the rectangles and the funnel algorithm pulls the path tight.
+Cells are sampled at their centre, so geometry thinner than `CellSize` (a fence) can slip through: keep `CellSize` below it.
 
 ## Game saves (`SolciteEngine.Player.Data`)
 
@@ -569,10 +644,13 @@ to the executable, and copies keep their link (`GameObject.PrefabName`) through 
 
 - **Frustum culling**: objects outside the camera's view are not drawn; water and puddle reflections cull against
   their own mirrored view, and the shadow pass skips casters outside the sun's shadow box.
-- **Occlusion culling**: after the visible objects are drawn, the bounding box of each object with at least
-  `renderer.Occlusion.MinTriangles` (200) triangles is tested against the depth buffer with a GPU query; an object
-  whose box is fully hidden is skipped until a later query sees it again. Answers are read only when ready, so the CPU
-  never waits; an object coming out from behind a wall can appear one frame late.
+- **Occlusion culling (Hi-Z)**: after the opaque objects are drawn, the depth buffer is turned into a pyramid of the
+  farthest depth per block (GL 4.1, fragment passes), and the bounding box of every object with at least
+  `renderer.Occlusion.MinTriangles` (64) triangles is tested against it in one batched pass. An object whose box is
+  entirely behind the occluders is skipped. Answers come back through an asynchronous readback, so the CPU never waits,
+  but they are one to two frames old. Safeguards: the screen margin grows with camera motion, an object is skipped only
+  after two consecutive hidden tests (visible again at once), a camera cut resets everything, and objects near the camera
+  are never hidden. `renderer.Occlusion.ObjectsTested` and the margin show in the debug panel.
 - Opaque objects are drawn front to back, so hidden pixels are rejected before shading.
 - `renderer.FrustumCulling` / `renderer.OcclusionCulling` switch them off; the debug panel's Performance section shows
   how many objects were drawn, off screen, hidden and skipped for shadows.
@@ -650,6 +728,47 @@ Properties: `Name Id Tag Enabled Visible Parent Children`, `Position X Y Z`, `Ro
 Methods: `SetPosition Translate Rotate RotateX/Y/Z SetScale LookAt AddChild RemoveChild Clone DistanceTo
 Intersects SetTexture SetMaterial SetColor Destroy Update Draw`.
 
+### Materials (PBR)
+
+`obj.Material` is a metallic-roughness (PBR) material: lights use a Cook-Torrance GGX specular lobe, and the sky's
+light (image-based lighting) is reflected on top.
+
+| Property | Meaning |
+|---|---|
+| `Metallic` | 0 = plastic, wood, stone; 1 = bare metal (tinted reflections, no diffuse). `-1` (default) = not set: the model's value, or 0 |
+| `Roughness` | 0 = mirror, 1 = matt. `-1` (default) = not set: the model's value, or derived from `Shininess`, so older scenes look the same |
+| `Emissive`, `EmissiveIntensity` | light the surface gives off itself; above 1 it glows through the bloom |
+| `SpecularStrength` | reflectance of non-metals (0.5 = the usual 4%) |
+| `MetallicRoughnessMap` | glTF layout: green = roughness, blue = metallic (multiplied with the two values above) |
+| `OcclusionMap` | red = ambient occlusion; dims the sky light in crevices (for glTF this is usually the same image as the metallic-roughness map) |
+| `EmissiveMap` | colour of the glow |
+
+glTF/GLB models bring their own factors and maps; the inspector's Material section edits the object-level values, which
+override the model's. `obj.Material.Metallic = 1f; obj.Material.Roughness = 0.25f;` makes a polished metal.
+Separate roughness-only or metalness-only images (FBX/OBJ) are not read yet.
+
+### Reflection probes
+
+A `ReflectionProbe` photographs the scene from a point (six renders into a cubemap, blurred into one level per roughness) so
+shiny surfaces reflect the real surroundings instead of only the sky. Add one with the Hierarchy's "+" menu (Reflection
+probe) or in code:
+
+```csharp
+scene.ReflectionProbes.Add(new ReflectionProbe(new Vector3(0, 1.6f, 0)) { Radius = 12f, Realtime = false });
+```
+
+| Property | Meaning |
+|---|---|
+| `Position`, `Radius` | where the picture is taken, and how far it serves (an object uses the closest probe whose range reaches it; it fades out towards the edge) |
+| `BoxProjection`, `BoxSize` | treat the picture as taken inside a box (default twice the radius): reflections then stick to the walls of a room or yard. Off for open land |
+| `Resolution` | pixels per side (64 .. 512, default 128) |
+| `Realtime`, `Interval` | false: taken once when the scene starts (call `Recapture()`, or press Capture in the editor, after changing the scene); true: retaken every `Interval` seconds, at most one probe per frame |
+| `Intensity` | brightness of the reflection |
+| `DiffuseInfluence` | 0 = reflections only; 1 = the picture also lights the objects near it (a coloured wall tints them), replacing the sky's ambient light |
+
+The picture contains the opaque objects and the sky (not water, grass or transparent objects) and no post-processing. The
+water and the puddles keep their own mirrors. Metallic, low-roughness materials show it best.
+
 ### Key callbacks
 
 Any object can react to the keyboard. The callbacks are properties that can be null (the default); when set they are
@@ -700,6 +819,11 @@ scene.Spot = new SpotLight(position, direction) { InnerAngle = 15, OuterAngle = 
 scene.Sun  = new Sun { TimeOfDay = 16f };                                                    // see "The sun" below
 ```
 
+**Spot light shadows** — `new SpotLight(...) { CastShadow = true }` (or "Cast shadow" in the inspector): objects with
+`CastShadow` then block that light. Each shadow-casting spot costs one extra depth pass, rendered into a tile of a shared
+atlas (1024 x 1024 per spot, up to 4 spots). Point lights do not cast shadows. Custom shaders get 4 texture slots
+(units 12 and 13 hold the reflection probe and the atlas).
+
 **Add a debug panel** — add a `DrawMyPanel()` method to `UI/DebugUI.cs` using `Gui` widgets (`g.Slider("Label", value, min, max, v => ...)`, `g.Button(...)`), and call it
 from `Draw`. It has access to `_window.Scene`, `_window.Camera` and `_window.Renderer`.
 
@@ -733,7 +857,7 @@ scene.Skybox = new Skybox(new PhysicalSky { MieCoefficient = 0.03f });
 ```
 
 - It describes the air only: `Brightness`, `MieCoefficient` + `MieAnisotropy` (haze), `RayleighCoefficient` (air
-  colour), `PlanetRadius`/`AtmosphereHeight`, `GroundAlbedo`, `Stars`, `AmbientScale`, `NightAmbient`.
+  colour), `PlanetRadius`/`AtmosphereHeight`, `GroundAlbedo`, `Stars`, `AmbientScale`, `NightAmbient`, plus image-based lighting: `ImageBasedLighting`, `IblDiffuse`, `IblSpecular` (the sky lights objects from every direction and shiny surfaces reflect it; 9 spherical harmonics rebuilt when the sun or sky changes).
 - With the sun's `AtmosphericLighting` on, it also sets the scene's ambient colour/intensity from the sky, so shadows,
   sun rays and bloom follow the time of day.
 - Limits: single scattering only (no multiple scattering or ozone), so twilight is darker than reality, and
@@ -848,11 +972,18 @@ post.Remove(someEffect);
 |---|---|---|
 | `BloomEffect` | HDR | threshold, soft knee, intensity, radius, iterations |
 | `DepthOfFieldEffect` | HDR | scene depth; `FocusDistance` or `FocusTarget`, `FocusRange`, `MaxBlur` |
+| `TaaEffect` | HDR | `Blend Clip JitterScale` (temporal anti-aliasing: sub-pixel camera jitter + reprojected history; no velocity buffer, so moving objects can ghost slightly; on by default, FXAA is off) |
+| `MotionBlurEffect` | HDR | `Intensity MaxBlur Samples` (smears the image along the camera's motion, scaled to a 60 fps frame; moving objects are not tracked; off in the editor) |
+| `LensFlareEffect` | HDR | `Intensity Ghosts Dispersal Chroma Halo HaloRadius Streak Glow` (ghosts, halo, streak and glow when the sun is in view; tinted by the sun, hidden by objects in front of it, gone in a storm or at night) |
+| `SsaoEffect` | HDR | `Radius Intensity Power Bias FadeStart FadeEnd Blur BlurSharpness` (ambient occlusion from the depth buffer, depth-aware blur; runs before fog) |
+| `SsrEffect` | HDR | `MaxDistance Thickness Intensity Steps FadeStart FadeEnd` (screen-space reflections: glossy / metallic surfaces reflect what is on screen, from their Metallic and Roughness; a miss keeps the sky / probe reflection; must stay first in the chain) |
+| `ContactShadowsEffect` | HDR | `Length Thickness Intensity Steps FadeStart FadeEnd` (short screen-space ray towards the sun: small sharp shadows under rocks, stems, props; fades with distance and at sunset; runs after SSAO) |
 | `SunRaysEffect` | HDR | volumetric shafts in the air (the sun's shadow map + the clouds), seen in every direction; plus the glare around the sun while it is on screen |
 | `ChromaticAberrationEffect` | HDR | `Strength` |
 | `ColorCorrectionEffect` | LDR | `Exposure Temperature Tint HueShift Saturation Vibrance Contrast Brightness Lift Gamma Gain` (all neutral by default) |
 | `ColorGradingEffect` | LDR | simple version: `Brightness Contrast Saturation Tint` |
 | `VignetteEffect` | LDR | `Intensity Radius Softness Roundness` |
+| `FxaaEffect` | LDR | `Subpixel EdgeThreshold EdgeThresholdMin` (anti-aliasing for what MSAA misses; runs before sharpen) |
 | `FilmGrainEffect` | LDR | `Strength` |
 
 ### Parameters by name

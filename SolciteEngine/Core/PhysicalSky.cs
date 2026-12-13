@@ -49,6 +49,18 @@ public sealed class PhysicalSky : IDisposable
 
     public float NightAmbientIntensity { get; set; } = 0.04f;
 
+    /// <summary>
+    /// Image-based lighting: objects are lit by the whole sky (its colour changes from the zenith to the horizon, the
+    /// ground bounces light back up) instead of one flat ambient colour, and shiny surfaces reflect it.
+    /// </summary>
+    public bool ImageBasedLighting { get; set; } = true;
+
+    /// <summary>Strength of the sky's diffuse light on objects (1 = as bright as the flat ambient it replaces).</summary>
+    public float IblDiffuse { get; set; } = 1f;
+
+    /// <summary>Strength of the sky's reflections on shiny surfaces (0 = none).</summary>
+    public float IblSpecular { get; set; } = 1f;
+
     /// <summary>Volumetric clouds drifting in this sky (null = clear sky).</summary>
     public CloudLayer? Clouds { get; set; }
 
@@ -82,6 +94,67 @@ public sealed class PhysicalSky : IDisposable
         float max = MathF.Max(sky.X, MathF.Max(sky.Y, MathF.Max(sky.Z, 1e-5f)));
         scene.AmbientColor = MathUtil.ToSrgb(sky / max);
         scene.AmbientIntensity = max;
+
+        scene.SkyHarmonics = ImageBasedLighting ? ComputeHarmonics(toSun, sun) : null;
+        scene.IblDiffuse = IblDiffuse;
+        scene.IblSpecular = IblSpecular;
+    }
+
+    // ---- image-based lighting ----------------------------------------------------------------------
+
+    private const int IblSamples = 64;
+    private readonly Vector3[] _harmonics = new Vector3[9];
+    private Vector3 _harmonicsSun = new(float.NaN);
+    private float _harmonicsKey = float.NaN;
+
+    /// <summary>
+    /// The sky's light on a sphere, projected on 9 spherical harmonics (order 2): a few numbers that describe how the
+    /// light changes with direction, cheap enough to evaluate per pixel. Rebuilt only when the sun or the sky changes.
+    /// </summary>
+    private Vector3[] ComputeHarmonics(Vector3 toSun, Sun sun)
+    {
+        var sunLight = sun.IsEmitting ? sun.LightColor * MathF.Max(toSun.Y, 0f) : Vector3.Zero;
+        float key = AmbientScale + Brightness * 3.1f + MieCoefficient * 7.7f + MieAnisotropy * 13f + NightAmbientIntensity * 5f
+                    + sunLight.X + sunLight.Y * 2f + sunLight.Z * 3f + GroundAlbedo.R + PlanetRadius * 1e-4f;
+        if (!float.IsNaN(_harmonicsKey) && key == _harmonicsKey && (toSun - _harmonicsSun).LengthSquared < 1e-8f)
+            return _harmonics;
+        _harmonicsKey = key;
+        _harmonicsSun = toSun;
+
+        var night = MathUtil.ToLinear(NightAmbient) * NightAmbientIntensity;
+        var dirs = new Vector3[IblSamples];
+        var rad = new Vector3[IblSamples];
+        var upper = Vector3.Zero;
+        int upperCount = 0;
+        for (int i = 0; i < IblSamples; i++)
+        {
+            float y = 1f - 2f * (i + 0.5f) / IblSamples;
+            float r = MathF.Sqrt(MathF.Max(1f - y * y, 0f));
+            float phi = i * 2.3999632f;   // golden angle: an even spread over the sphere
+            dirs[i] = new Vector3(r * MathF.Cos(phi), y, r * MathF.Sin(phi));
+            if (y > 0.02f)
+            {
+                rad[i] = Radiance(dirs[i], toSun) * AmbientScale;
+                upper += rad[i];
+                upperCount++;
+            }
+        }
+        upper /= MathF.Max(upperCount, 1);
+
+        // Below the horizon the ground is seen: it reflects the sky and the sun it receives
+        var albedo = MathUtil.ToLinear(GroundAlbedo);
+        var ground = albedo * (upper + sunLight / MathF.PI);
+
+        Array.Clear(_harmonics);
+        Span<float> basis = stackalloc float[9];
+        for (int i = 0; i < IblSamples; i++)
+        {
+            var l = dirs[i].Y > 0.02f ? rad[i] : (dirs[i].Y < -0.02f ? ground : (upper + ground) * 0.5f);
+            l += night;
+            SkyHarmonics.Basis(dirs[i], basis);
+            for (int k = 0; k < 9; k++) _harmonics[k] += l * (basis[k] * 4f * MathF.PI / IblSamples);
+        }
+        return _harmonics;
     }
 
     // ---- GPU -------------------------------------------------------------------------------------

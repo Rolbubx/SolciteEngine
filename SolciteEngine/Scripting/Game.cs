@@ -23,6 +23,13 @@ public sealed class Game
     public Scene Scene => _window.Scene;
     public Camera Camera => _window.Camera;
 
+    /// <summary>
+    /// The start-up screen: <c>Game.SplashScreen.IsActive = false</c> removes it at once, <c>Game.SplashScreen.Duration = 0.5f</c>
+    /// shortens it. Best set in a script's OnStart; the splash is already visible by then, so it disappears on the
+    /// first frame.
+    /// </summary>
+    public SplashScreen SplashScreen => _window.Splash;
+
     // ---- scenes ----------------------------------------------------------------------------------
 
     /// <summary>The name of the scene being played.</summary>
@@ -272,6 +279,12 @@ public sealed class Game
     public GameObject? Find(string name) => Scene.Find(name);
 
     public List<GameObject> FindByTag(string tag) => Scene.FindByTag(tag);
+
+    /// <summary>The scene's navigation mesh (see <see cref="NavMeshSurface"/>), or null if none was baked.</summary>
+    public NavMesh? NavMesh => Scene.NavMesh;
+
+    /// <summary>The shortest walkable path between two points on the navigation mesh (a failed path if there is no mesh).</summary>
+    public NavPath FindPath(Vector3 from, Vector3 to) => Scene.NavMesh?.FindPath(from, to) ?? NavPath.None;
 
     /// <summary>Height of the first solid surface straight below (x, z), or <paramref name="fallback"/> if there is none.</summary>
     public float GroundHeight(float x, float z, float fallback = 0f)

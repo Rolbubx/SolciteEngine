@@ -12,6 +12,24 @@ public sealed class Material
     public float Shininess { get; set; } = 32f;
     public float SpecularStrength { get; set; } = 0.5f;
 
+    /// <summary>
+    /// 0 = plastic, wood, stone... (white reflections, coloured diffuse); 1 = bare metal (coloured reflections, no diffuse).
+    /// -1 (the default) = not set: the model's own value, or 0.
+    /// </summary>
+    public float Metallic { get; set; } = -1f;
+
+    /// <summary>
+    /// 0 = mirror, 1 = completely matt. -1 (the default) = not set: the model's own value, or derived from
+    /// <see cref="Shininess"/> so scenes made before PBR keep their look.
+    /// </summary>
+    public float Roughness { get; set; } = -1f;
+
+    /// <summary>Light the surface gives off by itself (sRGB), multiplied with <see cref="EmissiveMap"/> when there is one.</summary>
+    public Color4 Emissive { get; set; } = new(0f, 0f, 0f, 1f);
+
+    /// <summary>Strength of <see cref="Emissive"/> (above 1 makes it glow with the bloom).</summary>
+    public float EmissiveIntensity { get; set; } = 1f;
+
     /// <summary>Skip lighting and output the colour directly (grid lines, gizmos).</summary>
     public bool Unlit { get; set; }
 
@@ -21,6 +39,14 @@ public sealed class Material
     public Texture? DiffuseMap { get; set; }
     public Texture? SpecularMap { get; set; }
     public Texture? NormalMap { get; set; }
+
+    /// <summary>glTF layout: green = roughness, blue = metallic (both multiply <see cref="Roughness"/> and <see cref="Metallic"/>).</summary>
+    public Texture? MetallicRoughnessMap { get; set; }
+
+    /// <summary>Red = how open to the sky each point is (1 = fully lit, 0 = a dark crevice); dims the ambient light.</summary>
+    public Texture? OcclusionMap { get; set; }
+
+    public Texture? EmissiveMap { get; set; }
 
     public bool IsTransparent => Opacity < 0.999f || Color.A < 0.999f;
 

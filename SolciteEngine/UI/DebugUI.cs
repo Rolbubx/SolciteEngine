@@ -130,6 +130,7 @@ public sealed class DebugUI : IDisposable
         g.Check("Occlusion culling", renderer.OcclusionCulling, v => renderer.OcclusionCulling = v);
         g.LabelValue("Off screen", $"{renderer.ObjectsCulled}");
         g.LabelValue("Hidden behind others", $"{renderer.ObjectsOccluded}");
+        g.LabelValue("Occlusion tested", $"{renderer.Occlusion.ObjectsTested}  (margin {renderer.Occlusion.PaddingPixels:0} px)");
         g.LabelValue("Shadow casters skipped", $"{renderer.ShadowCastersCulled}");
         g.Spacing(2f);
         g.TextDim("F1 mouse capture | F2 this window | F5 shaders | RMB look");
@@ -196,6 +197,10 @@ public sealed class DebugUI : IDisposable
         g.SeparatorText("Material");
         g.Rgba("Color", obj.Color, v => obj.Color = v);
         g.Slider("Opacity", obj.Opacity, 0f, 1f, v => obj.Opacity = v);
+        g.Slider("Metallic", MathF.Max(obj.Material.Metallic, 0f), 0f, 1f, v => obj.Material.Metallic = v);
+        g.Slider("Roughness", obj.Material.Roughness >= 0f ? obj.Material.Roughness : MathF.Sqrt(2f / (obj.Shininess + 2f)), 0f, 1f, v => obj.Material.Roughness = v);
+        g.Rgba("Emissive", obj.Material.Emissive, v => obj.Material.Emissive = v);
+        g.Slider("Emissive power", obj.Material.EmissiveIntensity, 0f, 10f, v => obj.Material.EmissiveIntensity = v);
         g.Slider("Shininess", obj.Shininess, 1f, 256f, v => obj.Shininess = v, "0");
         g.Slider("Specular", obj.Material.SpecularStrength, 0f, 2f, v => obj.Material.SpecularStrength = v);
         var uv = obj.Material.UvScale;
@@ -306,6 +311,7 @@ public sealed class DebugUI : IDisposable
             g.Slider("Inner angle", spot.InnerAngle, 1f, 80f, v => spot.InnerAngle = v, "0");
             g.Slider("Outer angle", spot.OuterAngle, 1f, 89f, v => spot.OuterAngle = v, "0");
             g.Slider("Range", spot.Range, 1f, 80f, v => spot.Range = v, "0.0");
+            g.Check("Cast shadow", spot.CastShadow, v => spot.CastShadow = v);
             g.PopId();
         }
     }

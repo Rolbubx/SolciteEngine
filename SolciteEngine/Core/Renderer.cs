@@ -31,6 +31,9 @@ public sealed class Renderer : IDisposable
     private Framebuffer? _puddleBuffer;
     private bool _puddleReady;
     private bool _inMirror;
+    private bool _capturingProbe;
+    private readonly Shader _probeFilter;
+    private int _emptyVertexArray;
 
     // The main pass's frame settings, replayed on custom shader programs the first time each is used
     private Scene? _frameScene;
@@ -94,6 +97,9 @@ public sealed class Renderer : IDisposable
     private float CloudQuality => Quality switch { 0 => 1f, 1 => 0.75f, 2 => 0.55f, _ => 0.4f };
 
     public ShadowMap Shadow { get; }
+    public SpotShadowAtlas SpotShadows { get; } = new();
+    private readonly (SpotLight? Spot, Matrix4 Matrix, float TanHalf)[] _spotShadowSlots = new (SpotLight?, Matrix4, float)[Scene.MaxSpotLights];
+    private bool _spotShadowsReady;
 
     public Color4 ClearColor { get; set; } = new(0.08f, 0.09f, 0.11f, 1f);
     public bool Wireframe { get; set; }
@@ -114,7 +120,7 @@ public sealed class Renderer : IDisposable
     /// <summary>Skip objects outside the camera's view (and, for shadows and reflections, outside those views).</summary>
     public bool FrustumCulling { get; set; } = true;
 
-    /// <summary>Skip objects hidden behind others (GPU occlusion queries; see <see cref="OcclusionCuller"/>).</summary>
+    /// <summary>Skip objects hidden behind others (a Hi-Z depth pyramid tested on the GPU; see <see cref="OcclusionCuller"/>).</summary>
     public bool OcclusionCulling { get; set; } = true;
 
     /// <summary>Settings of the occlusion culling (which objects are worth testing).</summary>
@@ -139,11 +145,12 @@ public sealed class Renderer : IDisposable
         PostShader = Load(shaderDirectory, "post");
         WaterShader = Load(shaderDirectory, "water");
         GrassShader = Load(shaderDirectory, "grass");
+        _probeFilter = Load(shaderDirectory, "probe_filter");
         _rippleMap = Texture.FromPixels(WaterNoise.NormalMap(512, 7), 512, 512, "water ripples", srgb: false);
         _rippleMap.SetMaxAnisotropy(16f);   // ripples stay sharp at grazing angles instead of blurring into mush
         Shadow = new ShadowMap(4096);
         Post = new PostProcess(shaderDirectory) { ExtraEffects = ScreenPasses };
-        _occlusion = new OcclusionCuller();
+        _occlusion = new OcclusionCuller(shaderDirectory);
 
         _width = Math.Max(1, width);
         _height = Math.Max(1, height);
@@ -164,6 +171,8 @@ public sealed class Renderer : IDisposable
             yield return PostShader;
             yield return WaterShader;
             yield return GrassShader;
+            yield return _probeFilter;
+            foreach (var shader in _occlusion.Shaders) yield return shader;
             foreach (var shader in Post.EffectShaders) yield return shader;
         }
     }
@@ -229,6 +238,7 @@ public sealed class Renderer : IDisposable
         bool basic = View == DebugView.Basic;   // one pass: no shadow map, no reflections
         bool shadows = !basic && ShadowsEnabled && scene.Sun is { CastShadow: true, IsEmitting: true };
         if (shadows) RenderShadowPass(scene.Sun!);
+        RenderSpotShadowPass(scene);
 
         // Water is hidden from below (there is no underwater view).
         _activeWaters.Clear();
@@ -247,6 +257,15 @@ public sealed class Renderer : IDisposable
             _puddleBuffer.Resize((int)(_width * PuddleScale * (Quality == 0 ? 1f : 0.7f)), (int)(_height * PuddleScale * (Quality == 0 ? 1f : 0.7f)));
             RenderMirror(_puddleBuffer, scene.PuddleLevel, scene, camera, shadows);
             _puddleReady = true;
+        }
+
+        UpdateProbes(scene, camera, shadows);
+
+        // Temporal anti-aliasing: every frame the image is shifted by a fraction of a pixel (cleared again at the end)
+        if (Post.Get<Effects.TaaEffect>() is { Enabled: true } taa)
+        {
+            var pixels = taa.NextJitter();
+            camera.Jitter = new Vector2(2f * pixels.X / _width, 2f * pixels.Y / _height);
         }
 
         var clear = MathUtil.ToLinear(ClearColor);
@@ -275,7 +294,7 @@ public sealed class Renderer : IDisposable
         else
         {
         // Opaque objects front to back (the depth test then skips hidden pixels early), minus those the occlusion
-        // queries found hidden; then new queries against the depth just drawn, answered on a later frame.
+        // tests found hidden; then new tests against the depth just drawn (a Hi-Z pyramid), answered a frame or two later.
         ObjectsOccluded = 0;
         bool occlusion = OcclusionCulling && !lines;
         foreach (var obj in _opaque)
@@ -289,7 +308,7 @@ public sealed class Renderer : IDisposable
         }
         if (occlusion)
         {
-            _occlusion.IssueQueries(_opaque, Depth, camera.ViewMatrix * camera.ProjectionMatrix, camera.Position, camera.Near);
+            _occlusion.Test(_opaque, _sceneBuffer, camera);
             Lit.Use();
         }
 
@@ -314,7 +333,8 @@ public sealed class Renderer : IDisposable
         if (_transparent.Count > 0)
         {
             GL.Enable(EnableCap.Blend);
-            GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+            // Colour blends normally; the destination alpha (the screen-space reflection mask) is left alone.
+            GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.Zero, BlendingFactorDest.One);
             GL.DepthMask(false);
             foreach (var obj in _transparent) DrawObject(obj, camera);
             GL.DepthMask(true);
@@ -336,6 +356,7 @@ public sealed class Renderer : IDisposable
         Post.ShadowTexture = shadows ? Shadow.DepthTexture : 0;
         Post.ShadowMatrix = Shadow.LightSpaceMatrix;
         Post.Render(PostShader, resolved.ColorTexture, resolved.DepthTexture, camera, scene, _width, _height, OutputOffset);
+        camera.Jitter = Vector2.Zero;
     }
 
     private Shader Basic { get; }
@@ -602,6 +623,171 @@ public sealed class Renderer : IDisposable
         }
     }
 
+    /// <summary>Depth maps for the spot lights that cast shadows: one tile of the atlas each (the tile is the light's index among the enabled spots).</summary>
+    private void RenderSpotShadowPass(Scene scene)
+    {
+        Array.Clear(_spotShadowSlots);
+        _spotShadowsReady = false;
+        if (!ShadowsEnabled) return;
+
+        int index = 0;
+        bool begun = false;
+        foreach (var spot in scene.SpotLights)
+        {
+            if (!spot.Enabled || index >= Scene.MaxSpotLights) continue;
+            int slot = index++;
+            if (!spot.CastShadow) continue;
+
+            if (!begun)
+            {
+                SpotShadows.Begin();
+                GL.Disable(EnableCap.CullFace);
+                GL.Enable(EnableCap.PolygonOffsetFill);   // slope-scaled bias against shadow acne
+                GL.PolygonOffset(2f, 4f);
+                SetPolygonMode(false);
+                Depth.Use();
+                begun = true;
+            }
+
+            var matrix = SpotShadowAtlas.LightMatrix(spot, out float tanHalf);
+            _spotShadowSlots[slot] = (spot, matrix, tanHalf);
+            SpotShadows.SelectTile(slot);
+            Depth.SetMatrix4("uLightSpace", matrix);
+            var frustum = new Frustum(matrix);
+            foreach (var obj in _visible)
+            {
+                if (!obj.CastShadow || !obj.Visible) continue;
+                if (FrustumCulling && !frustum.Intersects(obj.Bounds)) continue;
+                obj.DrawShadow(Depth);
+            }
+        }
+
+        if (begun)
+        {
+            GL.Disable(EnableCap.PolygonOffsetFill);
+            _spotShadowsReady = true;
+        }
+    }
+
+    // ---- reflection probes ------------------------------------------------------------------------
+
+    /// <summary>Takes the pictures that are due (at most one probe per frame, so a scene full of probes does not stall).</summary>
+    private void UpdateProbes(Scene scene, Camera camera, bool shadows)
+    {
+        if (scene.ReflectionProbes.Count == 0) return;
+        long now = Environment.TickCount64;
+        foreach (var probe in scene.ReflectionProbes)
+        {
+            if (!probe.Enabled) continue;
+            bool moved = probe.Maps != null && probe.CapturedAt != probe.Position;
+            bool resized = probe.Maps != null && probe.Maps.Resolution != Math.Clamp(probe.Resolution, 32, 1024);
+            bool due = probe.Maps == null || probe.Dirty || moved || resized ||
+                       (probe.Realtime && now - probe.CapturedTick >= probe.Interval * 1000f);
+            if (!due) continue;
+
+            CaptureProbe(probe, scene, camera, shadows);
+            return;
+        }
+    }
+
+    /// <summary>Renders the scene from the probe in the six directions, then blurs the result into the roughness chain.</summary>
+    private void CaptureProbe(ReflectionProbe probe, Scene scene, Camera camera, bool shadows)
+    {
+        int resolution = Math.Clamp(probe.Resolution, 32, 1024);
+        if (probe.Maps == null || probe.Maps.Resolution != resolution)
+        {
+            probe.Maps?.Dispose();
+            probe.Maps = new ProbeMaps(resolution);
+        }
+        var maps = probe.Maps;
+
+        _capturingProbe = true;
+        _inMirror = true;   // the clouds' shadows are too costly for a small picture
+        var projection = Matrix4.CreatePerspectiveFieldOfView(MathF.PI * 0.5f, 1f, 0.1f, camera.Far);
+        var clear = MathUtil.ToLinear(ClearColor);
+        var clearColor = new Vector4(clear.X, clear.Y, clear.Z, 1f);
+
+        for (int face = 0; face < 6; face++)
+        {
+            maps.BeginFace(face, clearColor);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthFunc(DepthFunction.Less);
+            GL.Disable(EnableCap.Blend);
+            SetPolygonMode(false);
+
+            var view = ProbeMaps.FaceView(face, probe.Position);
+            Lit.Use();
+            SetFrameUniforms(scene, view, projection, probe.Position, shadows, new Vector4(0f, 0f, 0f, 1f));
+            var frustum = new Frustum(view * projection);
+            foreach (var obj in _visible)
+            {
+                if (!obj.Visible || obj.Overlay || obj.EditorOnly || obj.IsTransparent) continue;
+                if (FrustumCulling && !frustum.Intersects(obj.Bounds)) continue;
+                DrawObject(obj, camera);
+            }
+
+            if (SkyboxEnabled && scene.Skybox != null)
+            {
+                var skyProgram = SkyProgram(scene, probe.Position);
+                SetFogUniforms(skyProgram, scene);
+                skyProgram.SetBool("uOcean", false);
+                scene.Skybox.Draw(view, projection, probe.Position, skyProgram, scene.Sun);
+                Lit.Use();
+            }
+        }
+
+        maps.FinishCapture();
+        if (_emptyVertexArray == 0) _emptyVertexArray = GL.GenVertexArray();
+        maps.Filter(_probeFilter, _emptyVertexArray);
+
+        _capturingProbe = false;
+        _inMirror = false;
+        probe.Dirty = false;
+        probe.CapturedAt = probe.Position;
+        probe.CapturedTick = Environment.TickCount64;
+        ObjectsDrawn = 0;
+        DrawCalls = 0;
+    }
+
+    /// <summary>Gives the lit shader the probe that serves this object (the closest one whose range reaches it).</summary>
+    private void SetProbe(Shader shader, GameObject obj)
+    {
+        ReflectionProbe? best = null;
+        float bestDistance = float.MaxValue;
+        if (!_capturingProbe && _frameScene is { ReflectionProbes.Count: > 0 } scene)
+        {
+            var bounds = obj.Bounds;
+            foreach (var probe in scene.ReflectionProbes)
+            {
+                if (!probe.Enabled || probe.Maps == null || probe.CapturedAt.X != probe.CapturedAt.X) continue;
+                // distance from the probe to the closest point of the object's box (a big floor counts as near)
+                var closest = Vector3.ComponentMin(Vector3.ComponentMax(probe.Position, bounds.Min), bounds.Max);
+                float distance = (closest - probe.Position).Length;
+                if (distance < probe.Radius && distance < bestDistance)
+                {
+                    best = probe;
+                    bestDistance = distance;
+                }
+            }
+        }
+
+        shader.SetBool("uHasProbe", best != null);
+        if (best == null) return;
+
+        best.GetBox(out var boxMin, out var boxMax);
+        shader.SetVector3("uProbeCenter", best.Position);
+        shader.SetFloat("uProbeRadius", MathF.Max(best.Radius, 0.01f));
+        shader.SetBool("uProbeBox", best.BoxProjection);
+        shader.SetVector3("uProbeBoxMin", boxMin);
+        shader.SetVector3("uProbeBoxMax", boxMax);
+        shader.SetFloat("uProbeIntensity", best.Intensity);
+        shader.SetFloat("uProbeLevels", best.Maps!.Levels - 1);
+        shader.SetFloat("uProbeDiffuse", Math.Clamp(best.DiffuseInfluence, 0f, 1f));
+        GL.ActiveTexture(TextureUnit.Texture12);
+        GL.BindTexture(TextureTarget.TextureCubeMap, best.Maps.Filtered);
+        GL.ActiveTexture(TextureUnit.Texture0);
+    }
+
     private void Classify(Camera camera)
     {
         _opaque.Clear();
@@ -674,6 +860,7 @@ public sealed class Renderer : IDisposable
                     default: program.SetVector3(param.Name, new Vector3(value.X, value.Y, value.Z)); break;
                 }
             }
+            SetProbe(program, obj);
             obj.Draw(camera, program, Wireframe);
             Lit.Use();
             ObjectsDrawn++;
@@ -681,6 +868,7 @@ public sealed class Renderer : IDisposable
             return;
         }
 
+        SetProbe(Lit, obj);
         obj.Draw(camera, Lit, Wireframe);
         ObjectsDrawn++;
         DrawCalls += obj.Model.Parts.Count;
@@ -758,8 +946,8 @@ public sealed class Renderer : IDisposable
     /// <summary>Texture units from here on hold the <c>texture</c> params of custom shaders (lower ones are the engine's).</summary>
     private const int FirstShaderTextureUnit = 8;
 
-    /// <summary>The last unit custom shaders may use (14 holds the cloud weather, 15 is a scratch unit for uploads): 6 textures.</summary>
-    private const int LastShaderTextureUnit = 13;
+    /// <summary>The last unit custom shaders may use (12 holds the reflection probe, 13 the spot shadow atlas, 14 the cloud weather, 15 is a scratch unit for uploads): 4 textures.</summary>
+    private const int LastShaderTextureUnit = 11;
 
     private Texture? _white;
     private readonly HashSet<string> _missingTextures = new(StringComparer.OrdinalIgnoreCase);
@@ -848,11 +1036,24 @@ public sealed class Renderer : IDisposable
         shader.SetVector3("uAmbient", MathUtil.ToLinear(scene.AmbientColor) * scene.AmbientIntensity * scene.AmbientDim);
         shader.SetVector4("uHighlight", Vector4.Zero);
         shader.SetInt("uDebugView", (int)View);
+        var harmonics = scene.SkyHarmonics;
+        shader.SetBool("uIbl", harmonics != null);
+        if (harmonics != null)
+        {
+            for (int i = 0; i < 9; i++) shader.SetVector3(ShHarmonicFields[i], harmonics[i] * scene.AmbientDim);
+            shader.SetFloat("uIblDiffuse", scene.IblDiffuse);
+            shader.SetFloat("uIblSpecular", scene.IblSpecular);
+        }
 
         shader.SetInt("uDiffuseMap", 0);
         shader.SetInt("uSpecularMap", 1);
         shader.SetInt("uNormalMap", 2);
         shader.SetInt("uShadowMap", 3);
+        shader.SetInt("uMRMap", 4);
+        shader.SetInt("uAoMap", 6);
+        shader.SetInt("uEmissiveMap", 15);
+        shader.SetInt("uProbeMap", 12);   // a cube sampler must never share a unit with a 2D one
+        shader.SetBool("uHasProbe", false);
         shader.SetBool("uShadowsEnabled", shadows);
         if (shadows)
         {
@@ -929,10 +1130,28 @@ public sealed class Renderer : IDisposable
             shader.SetFloat(field + ".range", spot.Range);
             shader.SetFloat(field + ".cosInner", MathF.Cos(spot.InnerAngle * MathUtil.Deg2Rad));
             shader.SetFloat(field + ".cosOuter", MathF.Cos(spot.OuterAngle * MathUtil.Deg2Rad));
+
+            // Shadow: this light's tile of the atlas (w = 0: no shadow)
+            int slot = spots - 1;
+            var shadow = _spotShadowSlots[slot];
+            bool casts = _spotShadowsReady && ReferenceEquals(shadow.Spot, spot);
+            shader.SetVector4(SpotShadowFields[slot], casts
+                ? new Vector4(slot % SpotShadowAtlas.Tiles * (1f / SpotShadowAtlas.Tiles),
+                              slot / SpotShadowAtlas.Tiles * (1f / SpotShadowAtlas.Tiles), shadow.TanHalf, 1f)
+                : Vector4.Zero);
+            if (casts) shader.SetMatrix4(SpotLightSpaceFields[slot], shadow.Matrix);
+        }
+        if (_spotShadowsReady)
+        {
+            shader.SetInt("uSpotShadowMap", 13);
+            SpotShadows.Bind(TextureUnit.Texture13);
         }
         shader.SetInt("uSpotLightCount", spots);
     }
 
+    private static readonly string[] ShHarmonicFields = Enumerable.Range(0, 9).Select(i => $"uSH[{i}]").ToArray();
+    private static readonly string[] SpotShadowFields = Enumerable.Range(0, Scene.MaxSpotLights).Select(i => $"uSpotShadow[{i}]").ToArray();
+    private static readonly string[] SpotLightSpaceFields = Enumerable.Range(0, Scene.MaxSpotLights).Select(i => $"uSpotLightSpace[{i}]").ToArray();
     private static readonly string[] SpotLightFields = Enumerable.Range(0, Scene.MaxSpotLights).Select(i => $"uSpots[{i}]").ToArray();
 
     private static string[] BuildPointLightFields()
@@ -954,6 +1173,9 @@ public sealed class Renderer : IDisposable
         Custom.Dispose();
         Post.Dispose();
         Shadow.Dispose();
+        SpotShadows.Dispose();
+        _probeFilter.Dispose();
+        if (_emptyVertexArray != 0) GL.DeleteVertexArray(_emptyVertexArray);
         _sceneBuffer.Dispose();
         _resolveBuffer?.Dispose();
         _refractionBuffer?.Dispose();

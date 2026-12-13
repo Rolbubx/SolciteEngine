@@ -1,5 +1,6 @@
 using System.Text;
 using SolciteEngine.Core;
+using SolciteEngine.Scripting;
 using SolciteEngine.UI;
 using static SolciteEngine.Editor.Export.CodeWriter;
 
@@ -7,7 +8,7 @@ namespace SolciteEngine.Editor.Export;
 
 /// <summary>What <see cref="GameExporter"/> wrote.</summary>
 public sealed record GenerateResult(string Folder, IReadOnlyList<string> Files, int Scenes, int Objects, int Terrains, int Waters,
-    int UiElements, int Sounds, int CopiedFiles, IReadOnlyList<string> Warnings);
+    int UiElements, int Sounds, int CopiedFiles, IReadOnlyList<string> Warnings, string? PackSummary = null);
 
 /// <summary>
 /// The Compile button: turns the editor's scenes into a small game project in <c>Generated/GeneratedGame</c>: a
@@ -75,18 +76,57 @@ public sealed class GameExporter
                 sounds += context.Sounds;
             }
 
+            var build = BuildSettings.Load(_paths);
+            string? splashImage = null;
+            if (build.Splash == SplashMode.Image)
+            {
+                string? file = build.ResolveSplashImage(_paths);
+                splashImage = file != null ? assets.ShipFile(file, "Splash") : null;
+                if (splashImage == null) warnings.Add($"Build window: the splash image '{build.SplashImage}' was not found, the default splash is used.");
+            }
+
+            string? iconGame = null, iconFile = null;
+            if (build.Icon.Length > 0)
+            {
+                string? file = build.ResolveIcon(_paths);
+                try
+                {
+                    using var image = file != null ? SkiaSharp.SKImage.FromEncodedData(file) : null;
+                    if (image == null) throw new IOException("the file is missing or is not a picture");
+                    File.WriteAllBytes(Path.Combine(staging, "icon.ico"), IconWriter.Ico(image));
+                    iconFile = "icon.ico";
+                    iconGame = assets.WriteData("Icon", "icon.png", path => File.WriteAllBytes(path, IconWriter.SquarePng(image, 256)));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    warnings.Add($"Build window: the icon '{build.Icon}' could not be used ({e.Message}).");
+                }
+            }
+
             var uiContext = new ExportContext(_scenes[0], _paths, _ui, assets, warnings);
             files.Add((UiExporter.FileName, UiExporter.Write(uiContext)));
-            files.Insert(0, ("GameGenerator.cs", WriteEntryPoint(registered, _paths.Name)));
+            files.Insert(0, ("GameGenerator.cs", WriteEntryPoint(registered, _paths.Name, build.Splash == SplashMode.Image && splashImage == null ? SplashMode.Default : build.Splash, splashImage, iconGame, build.PackPrefetch)));
 
             var utf8 = new UTF8Encoding(false);
             File.WriteAllText(Path.Combine(staging, "Game.cs"), Merge(files.Select(f => f.text)), utf8);
-            File.WriteAllText(Path.Combine(staging, "GeneratedGame.csproj"), ProjectFileFor(warnings), utf8);
+            File.WriteAllText(Path.Combine(staging, "GeneratedGame.csproj"), ProjectFileFor(warnings, build.Compilation, build.ExecutableName(), iconFile, build.Packing != AssetPacking.Loose), utf8);
+
+            // The compressed pack of the game's assets (the loose copies stay: the editor opens the compiled map from them).
+            string? packSummary = null;
+            string assetsFolder = Path.Combine(staging, "Assets");
+            if (build.Packing != AssetPacking.Loose && Directory.Exists(assetsFolder))
+            {
+                var (quality, window) = AssetPackWriter.Settings(build.Packing);
+                var pack = AssetPackWriter.Write(assetsFolder, Path.Combine(staging, AssetPack.FileName), quality, window, Path.Combine(folder, AssetPack.FileName));
+                double mb(long bytes) => bytes / 1048576.0;
+                packSummary = $"{AssetPack.FileName}: {pack.Files} files, {mb(pack.RawBytes):0.#} MB packed into {mb(pack.PackBytes):0.#} MB" +
+                              (pack.RawBytes > 0 ? $" ({100.0 * (1.0 - (double)pack.PackBytes / pack.RawBytes):0}% smaller)" : "") + (pack.Reused ? ", unchanged since the last Compile" : "") + ".";
+            }
 
             SwapIn(staging, folder);
 
             return new GenerateResult(folder, new[] { "GeneratedGame.csproj", "Game.cs" }, _scenes.Count, objects, terrains, waters,
-                uiContext.UiElements, sounds, assets.Copied, warnings);
+                uiContext.UiElements, sounds, assets.Copied, warnings, packSummary);
         }
         catch
         {
@@ -194,6 +234,8 @@ public sealed class GameExporter
                     }
 
                     using var window = new Window("SolciteEngine", 1280, 720, frames) { IsEditor = false, UncappedFps = novsync, ScreenshotPath = screenshot };
+                    GameGenerator.ApplyBuildSettings(window);
+                    if (args.Contains("--nosplash")) window.Splash.IsActive = false;
                     window.Initialize = w =>
                     {
                         GamePostProcessing.Setup(w, editor: false);
@@ -217,7 +259,7 @@ public sealed class GameExporter
     /// <summary>A project folder as seen from GeneratedGame.csproj (MSBuild path with backslashes).</summary>
     private string Relative(string folder) => Path.GetRelativePath(_paths.GeneratedGame, folder).Replace('/', '\\');
 
-    private string ProjectFileFor(List<string> warnings)
+    private string ProjectFileFor(List<string> warnings, CompilationType compilation, string exeName, string? iconFile, bool packed)
     {
         string engineProject, engineDirectory, customShaders = "";
         if (_paths.IsEngineSandbox)
@@ -240,7 +282,47 @@ public sealed class GameExporter
             engineDirectory = @"..\..\";
         }
         return ProjectFile.Replace("{SKYBOX}", Relative(_paths.Skybox)).Replace("{PREFABS}", Relative(_paths.Prefabs))
-            .Replace("{ENGINEDIR}", engineDirectory).Replace("{ENGINE}", engineProject).Replace("{CUSTOMSHADERS}", customShaders);
+            .Replace("{ENGINEDIR}", engineDirectory).Replace("{ENGINE}", engineProject).Replace("{CUSTOMSHADERS}", customShaders)
+            .Replace("{PUBLISH}", PublishProperties(compilation))
+            .Replace("{GAMEASSETS}", packed
+                ? """<None Include="Assets.pak" CopyToOutputDirectory="PreserveNewest" />"""
+                : """<None Include="Assets\**\*.*" CopyToOutputDirectory="PreserveNewest" Link="Assets\Game\%(RecursiveDir)%(Filename)%(Extension)" />""")
+            .Replace("{EXENAME}", System.Security.SecurityElement.Escape(exeName))
+            .Replace("{ICON}", iconFile != null ? $"<ApplicationIcon>{iconFile}</ApplicationIcon>" : "<!-- no icon: set one in the Build window -->");
+    }
+
+    /// <summary>
+    /// The publish properties of GeneratedGame.csproj for a compilation type (the Build window's "Compilation type"), as
+    /// project-file lines to put inside a PropertyGroup. They apply to <c>dotnet publish -c Release -r &lt;platform&gt;</c>.
+    /// </summary>
+    public static string PublishProperties(CompilationType type)
+    {
+        const string indent = "                ";
+        string[] lines = type switch
+        {
+            CompilationType.NativeAot => new[]
+            {
+                "<!-- Native AOT: machine code only (no IL to decompile), no .NET install needed. Needs the C++ build tools (Windows: Desktop development with C++; Linux: clang and zlib1g-dev) -->",
+                "<SelfContained>true</SelfContained>",
+                "<PublishAot>true</PublishAot>",
+                "<OptimizationPreference>Speed</OptimizationPreference>",
+            },
+            CompilationType.Standard => new[]
+            {
+                "<!-- Standard .NET build: IL assemblies, the player needs the .NET 8 runtime -->",
+                "<SelfContained>false</SelfContained>",
+            },
+            _ => new[]
+            {
+                "<!-- \"dotnet publish -c Release -r win-x64\": one trimmed, precompiled exe with the native libraries beside it -->",
+                "<SelfContained>true</SelfContained>",
+                "<PublishTrimmed>true</PublishTrimmed>",
+                "<PublishReadyToRun>true</PublishReadyToRun>",
+                "<PublishSingleFile>true</PublishSingleFile>",
+                "<IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>",
+            },
+        };
+        return string.Join("\n" + indent, lines);
     }
 
     private const string ProjectFile = """
@@ -254,7 +336,8 @@ public sealed class GameExporter
                 <Nullable>enable</Nullable>
                 <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
                 <RollForward>Major</RollForward>
-                <AssemblyName>GeneratedGame</AssemblyName>
+                <AssemblyName>{EXENAME}</AssemblyName>
+                {ICON}
                 <RootNamespace>SolciteEngine.Generated</RootNamespace>
                 <StartupObject>SolciteEngine.Generated.GameProgram</StartupObject>
                 <DefineConstants>$(DefineConstants);STANDALONE_GAME</DefineConstants>
@@ -271,18 +354,16 @@ public sealed class GameExporter
 
             <PropertyGroup Condition="'$(Configuration)' == 'Release'">
                 <DebugType>none</DebugType>
-                <!-- "dotnet publish -c Release -r win-x64": one trimmed, precompiled exe with the native libraries beside it -->
-                <SelfContained>true</SelfContained>
-                <PublishTrimmed>true</PublishTrimmed>
-                <PublishReadyToRun>true</PublishReadyToRun>
-                <PublishSingleFile>true</PublishSingleFile>
-                <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+                {PUBLISH}
             </PropertyGroup>
 
             <ItemGroup>
                 <!-- Scripts, effects and settings are found by reflection: keep the engine and the game whole when trimming -->
                 <TrimmerRootAssembly Include="SolciteEngine" />
-                <TrimmerRootAssembly Include="GeneratedGame" />
+                <TrimmerRootAssembly Include="{EXENAME}" />
+                <!-- BepuPhysics creates its constraint processors with Activator.CreateInstance: trimmed or Native AOT, the first Rigidbody would crash -->
+                <TrimmerRootAssembly Include="BepuPhysics" />
+                <TrimmerRootAssembly Include="BepuUtilities" />
             </ItemGroup>
 
             <ItemGroup>
@@ -292,7 +373,7 @@ public sealed class GameExporter
 
             <ItemGroup>
                 <!-- Models, textures, sounds, meshes, shaders and UI images of the game: the game loads them from Assets/Game -->
-                <None Include="Assets\**\*.*" CopyToOutputDirectory="PreserveNewest" Link="Assets\Game\%(RecursiveDir)%(Filename)%(Extension)" />
+                {GAMEASSETS}
                 <!-- The engine's own files -->
                 <None Include="{ENGINEDIR}Shaders\**\*.*" Exclude="{ENGINEDIR}Shaders\Custom\**" CopyToOutputDirectory="PreserveNewest" Link="Shaders\%(RecursiveDir)%(Filename)%(Extension)" />
                 <None Include="{ENGINEDIR}Assets\Fonts\**\*.*" CopyToOutputDirectory="PreserveNewest" Link="Assets\Fonts\%(RecursiveDir)%(Filename)%(Extension)" />
@@ -324,7 +405,7 @@ public sealed class GameExporter
         return w.ToString();
     }
 
-    private static string WriteEntryPoint(IReadOnlyList<(string name, string ns)> scenes, string gameName)
+    private static string WriteEntryPoint(IReadOnlyList<(string name, string ns)> scenes, string gameName, SplashMode splash, string? splashImage, string? icon, bool prefetch)
     {
         var w = new CodeWriter("The entry point of the generated game: the game UI, then every scene, starting with the first.");
         w.Line("/// <summary>");
@@ -337,6 +418,14 @@ public sealed class GameExporter
         w.Line();
         w.Line("/// <summary>The scenes, in order: the game starts with the first one.</summary>");
         w.Line($"public static readonly string[] SceneNames = {{ {string.Join(", ", scenes.Select(s => Str(s.name)))} }};");
+        w.Line();
+        w.Line("/// <summary>Applies the Build window's settings (the start-up screen) to the window. Call it before <c>window.Run()</c>.</summary>");
+        w.Open("public static void ApplyBuildSettings(Window window)");
+        w.Line($"window.Splash.Mode = global::SolciteEngine.Scripting.SplashMode.{splash};");
+        if (splash == SplashMode.Image && splashImage != null) w.Line($"window.Splash.ImagePath = {Str(splashImage)};");
+        if (icon != null) w.Line($"window.IconPath = {Str(icon)};");
+        w.Line($"window.PackPrefetch = {(prefetch ? "true" : "false")};   // with an Assets.pak: unpack in the background");
+        w.Close();
         w.Line();
         w.Open("public static void Build(Window window)");
         w.Line($"global::SolciteEngine.Player.Data.SaveData.GameName = {Str(gameName)};   // DataSave/DataLoad use this game's save folder");

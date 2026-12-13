@@ -31,6 +31,11 @@ public sealed class SpotLight : Light
 
     public float Range { get; set; } = 25f;
 
+    /// <summary>
+    /// Objects block this light (one extra depth pass per spot that casts shadows; at most 4 per scene). Off by default.
+    /// </summary>
+    public bool CastShadow { get; set; }
+
     /// <summary>The direction in the followed object's own coordinates (set by <see cref="AttachTo"/>).</summary>
     public Vector3 FollowDirection { get; set; } = -Vector3.UnitY;
 

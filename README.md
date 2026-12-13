@@ -9,16 +9,21 @@ it in C#, and ship a game that contains only the runtime it needs.
 
 - **Map editor**: hierarchy, inspector, transform gizmos, terrain sculpting and painting, multiple scenes, prefabs, a
   game UI designer (HUDs and menus) and live C# script compilation.
-- **Rendering**: physically based sky with volumetric clouds, sun with time of day, cascaded shadows, point and spot
+- **Rendering**: physically based sky with volumetric clouds and image-based lighting (the sky lights and reflects on objects) and reflection probes (shiny surfaces reflect the real scene), sun with time of day, cascaded shadows, point and spot
   lights, FFT ocean water with reflections, instanced grass, rain, volumetric fog, MSAA, frustum and occlusion culling.
-- **Post-processing**: bloom, depth of field, sun shafts, vignette, chromatic aberration, film grain, colour grading, and
+- **Post-processing**: SSAO, screen-space reflections, contact shadows, TAA, motion blur, lens flare, bloom, depth of field, sun shafts, FXAA, vignette, chromatic aberration, film grain, colour grading, and
   your own effects and screen shaders.
+- **Materials**: metallic-roughness PBR (GGX, Fresnel) with glTF maps (metallic-roughness, occlusion, emissive), normal maps.
 - **Assets**: FBX, glTF/GLB, OBJ and DAE models (Assimp), PNG/JPG textures, WAV/MP3/OGG audio.
 - **Gameplay**: scene graph, collisions (`MoveAndSlide`, BVH mesh collision), scripting API, positional audio, a game
   UI system.
 - **Physics**: rigid bodies on [BepuPhysics](https://github.com/bepu/bepuphysics2) (`Rigidbody`: mass, friction, bounce,
   kinematic bodies, triggers), hinge / ball / fixed / spring joints, raycasts and sphere casts, fixed-step simulation with
   interpolation.
+- **Animation**: skeletal animation with GPU skinning (up to 4 bones per vertex): clips from FBX, glTF and DAE models,
+  cross-fading, events and bone positions through the `Animator` script.
+- **Navigation**: a navigation mesh baked from the colliders (slopes, steps, headroom, agent radius), A* pathfinding with
+  path smoothing, and a `NavMeshAgent` that walks to a destination around obstacles.
 - **Packages**: drop a `SolcitePackage_<name>.zip` on the editor to import shared scripts, shaders and assets.
 - **Projects**: each game is a self-contained folder with its scripts, assets and saved map.
 - **Lean shipping**: a built game contains the game and the engine runtime only, never the editor.
@@ -114,7 +119,7 @@ Claude Code: `claude mcp add --transport http solcite http://127.0.0.1:8765/mcp`
 
 ### Screenshots of editor menus
 
-`--menu <projects|vcs|settings>` opens that toolbar menu at start; it works with `--frames` and `--screenshot`, e.g.
+`--menu <projects|vcs|settings|build>` opens that toolbar menu at start; it works with `--frames` and `--screenshot`, e.g.
 `dotnet run --project SolciteEngine -c Editor -- --project Project-MyGame --menu vcs --frames 10 --screenshot vcs.png`.
 
 ### Running and shipping a game
@@ -124,13 +129,35 @@ dotnet run --project Project-MyGame/generated-game                    # play it
 dotnet publish Project-MyGame/generated-game -c Release -r win-x64   # ship it
 ```
 
-A shipped game contains the game code, the engine runtime (without the editor or Roslyn), the shaders, the UI fonts, the
+A shipped game (with the Build window's *Assets* set to a pack, the assets are in one compressed `Assets.pak`) contains the game code, the engine runtime (without the editor or Roslyn), the shaders, the UI fonts, the
 game's own assets and the native libraries (OpenGL/GLFW, OpenAL, Skia, Assimp) of **one** platform. The publish step
 produces a trimmed, precompiled single executable with the native libraries beside it. Without `-r`, the build targets
 the current machine only.
 
 The editor itself ships no game: the `Editor` configuration leaves the generated game out of the program, and CI fails if
 it ever contains one.
+
+### The Build window
+
+The **Build** button next to Compile opens a window with the settings of the shipped game. They are saved in `build.json` in
+the project folder (commit it) and applied by **Compile**:
+
+| Setting | Choices |
+|---|---|
+| Compilation type | `ReadyToRun` (trimmed single-file exe, the default), `Native AOT` (machine code, nothing to decompile, needs the C++ build tools to publish), `Standard` (plain .NET, the player needs the .NET 8 runtime) |
+| Assets | `Loose files` (the default: one file each in `Assets/Game`), `Compressed pack, fast` or `Compressed pack, smallest`: one `Assets.pak` (Brotli, every file compressed on its own). The game **streams** it: a file is unpacked the first time it is asked for (a model with its textures at once) into a cache folder in the user's local app data, and with *Unpack in the background* spare threads unpack the rest while the game runs. The next start finds the cache ready, and a new version of the game replaces the old cache. Already compressed files (png, jpg, ogg, mp3) are stored as they are. Compile reuses the last pack when no asset changed. |
+| Executable name | the name of the exe (`MyGame` gives `MyGame.exe`); empty keeps `GeneratedGame` |
+| Icon | a png / jpg / ico (drop it on the icon frame): the Windows exe's icon (an `.ico` with every size is made for you) and the game window's icon on every platform |
+| Splash screen | the SolciteEngine splash, your own picture (drop a png / jpg on the window while Build is open), or none |
+
+**Build game** (top of the window) compiles, then runs `dotnet publish` of the generated game for the chosen platform (Windows
+x64, Linux x64, macOS Apple silicon or Intel) into `builds/<name>-<platform>/` in the project, showing the output as it
+comes; **Cancel** stops it and **Open folder** shows the result. It needs the .NET 8 SDK on the PATH and the engine sources
+(the game is built against them). ReadyToRun and Native AOT build for the system the editor runs on; Standard builds for any
+platform. From the command line, `--build-game` does the same and closes with exit code 0 (built) or 1 (failed):
+`dotnet run --project SolciteEngine -c Editor -- --project Project-MyGame --build-game`.
+
+More options will land here later.
 
 ## Build configurations
 
@@ -161,6 +188,8 @@ SolciteEngine/publish-game.ps1 -NoAot     # Windows: trimmed ReadyToRun single-f
 | `--screenshot <file.png>` | with `--frames`: save the last frame |
 | `--camera x,y,z,tx,ty,tz` | fix the view (screenshots) |
 | `--novsync` | uncap the frame rate |
+| `--nosplash` | game: start without the start-up screen |
+| `--build-game` | editor: build the game like the Build window's button, then close (exit code 0 or 1) |
 | `--debug` | enable the debug flag |
 
 ## Continuous integration

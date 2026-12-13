@@ -58,7 +58,6 @@ public sealed class Shader : IDisposable
             GL.DeleteProgram(Handle);
             Handle = program;
             _uniforms.Clear();
-            _skinned = false;
             Log.Info($"Shader '{Name}' reloaded.");
             return true;
         }
@@ -157,6 +156,7 @@ public sealed class Shader : IDisposable
     public void SetInt(string name, int value) => GL.ProgramUniform1(Handle, Location(name), value);
     public void SetBool(string name, bool value) => GL.ProgramUniform1(Handle, Location(name), value ? 1 : 0);
     public void SetFloat(string name, float value) => GL.ProgramUniform1(Handle, Location(name), value);
+    public void SetVector2i(string name, Vector2i v) => GL.ProgramUniform2(Handle, Location(name), v.X, v.Y);
     public void SetVector2(string name, Vector2 v) => GL.ProgramUniform2(Handle, Location(name), v.X, v.Y);
     public void SetVector3(string name, Vector3 v) => GL.ProgramUniform3(Handle, Location(name), v.X, v.Y, v.Z);
     public void SetVector4(string name, Vector4 v) => GL.ProgramUniform4(Handle, Location(name), v.X, v.Y, v.Z, v.W);
@@ -164,27 +164,23 @@ public sealed class Shader : IDisposable
     public void SetMatrix3(string name, Matrix3 m) =>
         GL.ProgramUniformMatrix3(Handle, Location(name), false, ref m);
 
+    /// <summary>Sets an array of matrices (each 16 floats, row by row as <see cref="Matrix4"/> is laid out).</summary>
+    public void SetMatrix4Array(string name, float[] matrices, int count) =>
+        GL.ProgramUniformMatrix4(Handle, Location(name), count, false, matrices);
+
+    private int _skinned = -1;
+
+    /// <summary>Tells the vertex shader whether the next draws are skinned (sets the uniform only when it changes).</summary>
+    public void SetSkinned(bool skinned)
+    {
+        int value = skinned ? 1 : 0;
+        if (_skinned == value) return;
+        _skinned = value;
+        GL.ProgramUniform1(Handle, Location("uSkinned"), value);
+    }
+
     public void SetMatrix4(string name, Matrix4 m) =>
         GL.ProgramUniformMatrix4(Handle, Location(name), false, ref m);
-
-    /// <summary>True once <c>uSkinned</c> was last set on this program (so static draws skip the call).</summary>
-    private bool _skinned;
-
-    /// <summary>Turns skinning on (uploading the bone matrices) or off for the next draws.</summary>
-    internal void SetSkinning(Animator? animator)
-    {
-        if (animator == null)
-        {
-            if (_skinned) GL.ProgramUniform1(Handle, Location("uSkinned"), 0);
-            _skinned = false;
-            return;
-        }
-        GL.ProgramUniform1(Handle, Location("uSkinned"), 1);
-        _skinned = true;
-        var bones = animator.Bones;
-        if (bones.Length > 0)
-            GL.ProgramUniformMatrix4(Handle, Location("uBones"), bones.Length, false, ref bones[0].Row0.X);
-    }
 
     public void Dispose()
     {

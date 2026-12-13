@@ -3,8 +3,8 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec3 aTangent;
 layout(location = 4) in vec4 aColor;
-layout(location = 6) in vec4 aBoneIds;      // animated models: up to four bones...
-layout(location = 7) in vec4 aBoneWeights;  // ...and their weights
+layout(location = 5) in vec4 aBoneIds;      // skinned meshes: the four bones that move this vertex...
+layout(location = 6) in vec4 aBoneWeights;  // ...and how much each does
 
 uniform mat4 uModel;
 uniform mat4 uView;
@@ -35,20 +35,19 @@ out VS_OUT
 
 void main()
 {
-    vec3 skinPos = aPosition;
-    vec3 skinNormal = aNormal;
-    vec3 skinTangent = aTangent;
-    if (uSkinned && dot(aBoneWeights, vec4(1.0)) > 0.001)
+    vec3 localPosition = aPosition;
+    vec3 localNormal = aNormal;
+    vec3 localTangent = aTangent;
+    if (uSkinned)
     {
         mat4 skin = uBones[int(aBoneIds.x + 0.5)] * aBoneWeights.x + uBones[int(aBoneIds.y + 0.5)] * aBoneWeights.y +
                     uBones[int(aBoneIds.z + 0.5)] * aBoneWeights.z + uBones[int(aBoneIds.w + 0.5)] * aBoneWeights.w;
-        skinPos = (skin * vec4(aPosition, 1.0)).xyz;
-        skinNormal = mat3(skin) * aNormal;
-        skinTangent = mat3(skin) * aTangent;
+        localPosition = (skin * vec4(aPosition, 1.0)).xyz;
+        localNormal = mat3(skin) * aNormal;
+        localTangent = mat3(skin) * aTangent;
     }
-
-    vec3 worldPos = (uModel * vec4(skinPos, 1.0)).xyz;
-    vec3 worldNormal = normalize(uNormalMatrix * skinNormal);
+    vec3 worldPos = (uModel * vec4(localPosition, 1.0)).xyz;
+    vec3 worldNormal = normalize(uNormalMatrix * localNormal);
     vec2 uv = aUV * uUvScale;
     vec3 objectPos = (uModel * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     //@USER_VERTEX_CALL@
@@ -56,11 +55,11 @@ void main()
     vec4 world = vec4(worldPos, 1.0);
     vs.worldPos = worldPos;
     vs.normal = normalize(worldNormal);
-    vs.tangent = normalize(mat3(uModel) * skinTangent);
+    vs.tangent = normalize(mat3(uModel) * localTangent);
     vs.uv = uv;
     vs.color = aColor;
     vs.lightSpacePos = uLightSpace * world;
-    vs.localPos = skinPos;
+    vs.localPos = localPosition;
     vs.objectPos = objectPos;
     gl_ClipDistance[0] = dot(world, uClipPlane);
     gl_Position = uProjection * uView * world;

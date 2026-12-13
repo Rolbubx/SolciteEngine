@@ -9,6 +9,22 @@ public sealed partial class Gui
     /// (the top facet in solar orange), the name, a status line and a thin progress bar. <paramref name="fade"/> is 0..1 (1 = opaque). <paramref name="time"/> (seconds since the splash started) drives the logo animation: the three facets
     /// slide in one after the other, then the top facet pulses softly; a negative value draws the static logo.
     /// </summary>
+    /// <summary>The game's own start-up picture: dark background, <paramref name="image"/> centred and as large as fits (never enlarged past its size on small windows' behalf, always kept in proportion).</summary>
+    public void DrawSplashImage(UiRect area, SKImage image, float fade = 1f)
+    {
+        var canvas = Canvas;
+        byte A(int v) => (byte)Math.Clamp((int)(v * fade), 0, 255);
+        _paint.Style = SKPaintStyle.Fill;
+        _paint.Color = new SKColor(0, 0, 0, A(255));
+        canvas.DrawRect(area.ToSk(), _paint);
+
+        float scale = MathF.Min(area.Width / image.Width, area.Height / image.Height);
+        float w = image.Width * scale, h = image.Height * scale;
+        var target = new SKRect(area.CenterX - w * 0.5f, area.CenterY - h * 0.5f, area.CenterX + w * 0.5f, area.CenterY + h * 0.5f);
+        _paint.Color = new SKColor(255, 255, 255, A(255));
+        canvas.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), _paint);
+    }
+
     public void DrawSplash(UiRect area, string status, float progress, float fade = 1f, float time = -1f)
     {
         var canvas = Canvas;

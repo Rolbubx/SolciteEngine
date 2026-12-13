@@ -26,6 +26,9 @@ public sealed class Scene : IDisposable
 
     public IReadOnlyList<GameObject> Roots => _roots;
 
+    /// <summary>Where agents can walk (null until a <see cref="Scripting.NavMeshSurface"/> bakes it, or you call <see cref="NavMesh.Build(Scene, NavMeshSettings?)"/>).</summary>
+    public NavMesh? NavMesh { get; set; }
+
     /// <summary>Editable terrains in the scene (each is also a normal object in <see cref="Roots"/>).</summary>
     public IReadOnlyList<Terrain> Terrains => _terrains;
 
@@ -37,6 +40,9 @@ public sealed class Scene : IDisposable
 
     public Sun? Sun { get; set; }
     public List<PointLight> PointLights { get; } = new();
+
+    /// <summary>Reflection probes: pictures of the scene that shiny surfaces reflect (see <see cref="ReflectionProbe"/>).</summary>
+    public List<ReflectionProbe> ReflectionProbes { get; } = new();
 
     /// <summary>The scene's spot lights (up to <see cref="MaxSpotLights"/> are drawn).</summary>
     public List<SpotLight> SpotLights { get; } = new();
@@ -54,6 +60,11 @@ public sealed class Scene : IDisposable
 
     public Color4 AmbientColor { get; set; } = new(0.6f, 0.7f, 0.9f, 1f);
     public float AmbientIntensity { get; set; } = 0.15f;
+
+    /// <summary>The sky's light as 9 spherical harmonics (linear), set by the physical sky; null = flat ambient only.</summary>
+    internal Vector3[]? SkyHarmonics { get; set; }
+    internal float IblDiffuse { get; set; } = 1f;
+    internal float IblSpecular { get; set; } = 1f;
 
     public Skybox? Skybox { get; set; }
 
@@ -425,6 +436,7 @@ public sealed class Scene : IDisposable
     public void Dispose()
     {
         Clear();
+        foreach (var probe in ReflectionProbes) probe.Dispose();
         Skybox?.Dispose();
         Skybox = null;
         Grass?.Dispose();

@@ -83,6 +83,7 @@ public sealed partial class MapEditor : IDisposable
         if (Paths != null) window.Renderer.Custom.AddDirectory(Paths.CustomShaders, first: true);
         if (Paths != null) AssetDatabase.Sync(Paths);
         Settings = EditorSettings.Load(Paths);
+        LoadBuildSettings();
         Scripts = new ScriptWorkspace(Paths);
         Prefabs = new PrefabLibrary(Paths, Scripts);
 
@@ -246,6 +247,7 @@ public sealed partial class MapEditor : IDisposable
         {
             PointLight p => GizmoTarget.For(p),
             SpotLight s => GizmoTarget.For(s),
+            ReflectionProbe r => GizmoTarget.For(r),
             _ => Selected is { IsDestroyed: false } obj ? GizmoTarget.For(obj) : null,
         };
     }
@@ -382,6 +384,13 @@ public sealed partial class MapEditor : IDisposable
             Say($"Deleted '{point.Name}'.");
             SelectLight(null);
         }
+        else if (SelectedLight is ReflectionProbe probe)
+        {
+            Scene.ReflectionProbes.Remove(probe);
+            probe.Dispose();
+            Say($"Deleted '{probe.Name}'.");
+            SelectLight(null);
+        }
         else if (SelectedLight is SpotLight spot)
         {
             Scene.SpotLights.Remove(spot);
@@ -441,6 +450,7 @@ public sealed partial class MapEditor : IDisposable
         int offset = 0;
         foreach (var file in files)
         {
+            if (TryDropBuildImage(file)) continue;   // the Build window is open: an image is the splash picture
             if (PackageImporter.IsPackageFile(file))
             {
                 InstallPackage(file);
@@ -656,15 +666,18 @@ public sealed partial class MapEditor : IDisposable
     // ---- compile ---------------------------------------------------------------------------------
 
     /// <summary>Compiles the scripts, swaps the new versions onto their objects, and writes the generated map.</summary>
-    public void Compile()
+    public void Compile() => TryCompileGame();
+
+    /// <summary>Compile: the scripts, then the game written into generated-game. False if either failed.</summary>
+    public bool TryCompileGame()
     {
-        if (Playing) { Say("Stop playing before compiling.", error: true); return; }
-        if (Paths == null) { Say("Project folder (SolciteEngine.csproj) not found.", error: true); return; }
+        if (Playing) { Say("Stop playing before compiling.", error: true); return false; }
+        if (Paths == null) { Say("Project folder (SolciteEngine.csproj) not found.", error: true); return false; }
 
         if (!CompileScripts(announceSuccess: true))
         {
             Say("Map not written: fix the script errors first.", error: true);
-            return;
+            return false;
         }
 
         try
@@ -676,13 +689,16 @@ public sealed partial class MapEditor : IDisposable
                 $"{result.Objects} object(s), {result.Terrains} terrain(s), {result.Waters} water body(ies), " +
                 $"{result.Sounds} sound(s), {result.UiElements} UI element(s); {result.CopiedFiles} asset file(s) shipped " +
                 "(models, textures, sounds, UI images).");
+            if (result.PackSummary != null) Say(result.PackSummary);
             foreach (var warning in result.Warnings) Say("Warning: " + warning, error: true);
             string game = Path.GetRelativePath(Paths.Root, Paths.GeneratedGame).Replace('\\', '/');
             Say($"Play it: dotnet run --project {game}. Ship it: dotnet publish {game} -c Release -r win-x64 (only the game and the runtime it needs, no editor).");
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Say($"Could not write the map: {e.Message}", error: true);
+            return false;
         }
     }
 
@@ -816,6 +832,18 @@ public sealed partial class MapEditor : IDisposable
         Scene.AddLight(light);
         if (Scene.PointLights.Contains(light)) SelectLight(light);
         Say("Added a point light: drag it in the viewport or tune it in the Inspector.");
+    }
+
+    /// <summary>A reflection probe a little in front of the camera, at about head height.</summary>
+    private void AddReflectionProbe()
+    {
+        var position = _window.Camera.Position + _window.Camera.Front * 4f;
+        string name = "Reflection Probe";
+        for (int i = 2; Scene.ReflectionProbes.Any(p => p.Name == name); i++) name = $"Reflection Probe {i}";
+        var probe = new ReflectionProbe(position) { Name = name };
+        Scene.ReflectionProbes.Add(probe);
+        SelectLight(probe);
+        Say("Added a reflection probe: shiny objects within its Radius reflect the scene around it. Place it in the middle of the room or yard and press Capture after moving things.");
     }
 
     /// <summary>A spot light a little above the point in front of the camera, shining the way the camera looks (tilted down).</summary>

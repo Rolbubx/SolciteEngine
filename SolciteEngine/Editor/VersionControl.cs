@@ -12,7 +12,7 @@ namespace SolciteEngine.Editor;
 public sealed class VersionControl
 {
     /// <summary>Written by Init when the project has no .gitignore yet.</summary>
-    public const string DefaultIgnore = "cache/\ngenerated-game/bin/\ngenerated-game/obj/\ngenerated-game.new/\ngenerated-game.old/\n";
+    public const string DefaultIgnore = "cache/\nbuilds/\ngenerated-game/bin/\ngenerated-game/obj/\ngenerated-game.new/\ngenerated-game.old/\n";
 
     private readonly string _root;
     private volatile bool _busy;

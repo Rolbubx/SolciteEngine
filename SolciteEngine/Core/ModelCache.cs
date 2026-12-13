@@ -52,6 +52,9 @@ public static class ModelCache
         return texture;
     }
 
+    /// <summary>The game's compressed assets (Assets.pak beside the executable), or null when the assets are loose files.</summary>
+    public static AssetPack? Pack { get; set; }
+
     /// <summary>
     /// The folder of the project the editor has open (null in the game). Relative paths are looked for there first, so a
     /// project's own Assets/ and its compiled game's Assets/Game/ are found without being copied next to the executable.
@@ -66,6 +69,8 @@ public static class ModelCache
     public static string ResolvePath(string path)
     {
         if (Path.IsPathRooted(path)) return path;
+        // A shipped game keeps its assets in Assets.pak: a file in it is unpacked when first asked for.
+        if (Pack != null && Pack.Contains(path) && Pack.Extract(path) is { } unpacked) return unpacked;
         if (ProjectRoot != null)
         {
             const string game = "Assets/Game/", assets = "Assets/";

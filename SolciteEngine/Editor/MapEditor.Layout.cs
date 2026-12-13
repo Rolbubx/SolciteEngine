@@ -95,6 +95,8 @@ public sealed partial class MapEditor
 
         DrawViewportOverlay();
         DrawCollabOverlay();
+        DrawBuildWindow();
+        DriveBuildAndExit();
         DrawUiSelection();
         HandlePaletteDrop();
     }
@@ -127,6 +129,10 @@ public sealed partial class MapEditor
         {
             if (g.IconTextButton(IconKind.Compile, "Compile", 120f)) Compile();
             g.Tooltip("Compile the scripts, then write the game (every scene) into the generated-game folder,\nwith the models, textures and sounds it needs. Ship it with: dotnet publish <generated-game> -c Release -r <platform> (only the game and its runtime, no editor)");
+            g.SameLine();
+            if (WantsMenu("build")) _buildOpen = true;
+            if (g.IconTextButton(IconKind.Cube, "Build", 100f, _buildOpen ? ButtonStyle.Primary : ButtonStyle.Normal)) ToggleBuildWindow();
+            g.Tooltip("Build settings: compilation type, splash screen...");
         }
 
         g.SameLine();
@@ -360,6 +366,7 @@ public sealed partial class MapEditor
         // Lights and sounds that are not attached to an object (attached ones are listed under their object)
         foreach (var light in Scene.PointLights.ToArray()) if (!IsAttachedHere(light.Follow)) DrawLightRow(light);
         foreach (var spot in Scene.SpotLights.ToArray()) if (!IsAttachedHere(spot.Follow)) DrawLightRow(spot);
+        foreach (var probe in Scene.ReflectionProbes.ToArray()) DrawLightRow(probe);
         foreach (var water in Scene.Waters)
         {
             if (!Matches(water.Name)) continue;
@@ -421,7 +428,7 @@ public sealed partial class MapEditor
     {
         if (!Matches(light.Name)) return;
         var g = G;
-        string kind = light is SpotLight ? "spot" : "point";
+        string kind = light is SpotLight ? "spot" : light is ReflectionProbe ? "probe" : "point";
         if (g.Selectable($"{light.Name}##{kind}{light.GetHashCode()}", SelectedLight == light, IconKind.Light)) SelectLight(light);
         g.DragSource(light.Name, new HierarchyDrag(light));
         if (g.LastItemDoubleClicked && SelectedLight == light) FocusSelection();
@@ -569,6 +576,7 @@ public sealed partial class MapEditor
         g.SeparatorText("World");
         if (g.MenuItem("Point light", icon: IconKind.Light)) AddPointLight();
         if (g.MenuItem("Spot light", icon: IconKind.Light)) AddSpotLight();
+        if (g.MenuItem("Reflection probe", icon: IconKind.Sphere)) AddReflectionProbe();
         if (g.MenuItem("Water (lake)", icon: IconKind.Water)) AddWater();
         if (g.MenuItem("Terrain", "T", icon: IconKind.Terrain))
         {
@@ -683,8 +691,36 @@ public sealed partial class MapEditor
         _window.DebugUI.DrawWaterSettings(water);
     }
 
+    private void DrawProbeInspector(ReflectionProbe probe)
+    {
+        var g = G;
+        g.Heading(probe.Name);
+        g.TextDim("Reflection probe");
+        g.Input("Name", probe.Name, v => probe.Name = v);
+        g.Check("Enabled", probe.Enabled, v => probe.Enabled = v);
+        g.Drag3("Position", probe.Position, 0.05f, v => probe.Position = v);
+        g.Slider("Radius", probe.Radius, 1f, 100f, v => probe.Radius = v, "0.0");
+        g.Slider("Intensity", probe.Intensity, 0f, 4f, v => probe.Intensity = v);
+        g.Check("Box projection", probe.BoxProjection, v => probe.BoxProjection = v);
+        g.Tooltip("On: reflections stick to the walls of a room or yard (the box is twice the Radius unless set). Off: for open land.");
+        if (probe.BoxProjection)
+            g.Drag3("Box size", probe.BoxSize, 0.1f, v => probe.BoxSize = new Vector3(MathF.Max(v.X, 0f), MathF.Max(v.Y, 0f), MathF.Max(v.Z, 0f)));
+        g.Slider("Diffuse influence", probe.DiffuseInfluence, 0f, 1f, v => probe.DiffuseInfluence = v);
+        g.Tooltip("How much the probe's picture also tints the light that objects receive (a red wall reddens what is near it).");
+        g.Slider("Resolution", probe.Resolution, 64f, 512f, v => probe.Resolution = (int)MathF.Round(v / 64f) * 64, "0");
+        g.Check("Realtime", probe.Realtime, v => probe.Realtime = v);
+        g.Tooltip("Off: the picture is taken once; press Capture after changing the scene. On: it is retaken every Interval seconds (6 scene renders each time).");
+        if (probe.Realtime) g.Slider("Interval (s)", probe.Interval, 0.1f, 10f, v => probe.Interval = v, "0.0");
+        if (g.Button("Capture")) probe.Recapture();
+    }
+
     private void DrawLightInspector(Light light)
     {
+        if (light is ReflectionProbe reflectionProbe)
+        {
+            DrawProbeInspector(reflectionProbe);
+            return;
+        }
         var g = G;
         g.Heading(light.Name);
         g.TextDim(light is SpotLight ? "Spot light" : "Point light");
@@ -720,6 +756,7 @@ public sealed partial class MapEditor
                 g.Slider("Inner angle", spot.InnerAngle, 1f, 80f, v => spot.InnerAngle = v, "0");
                 g.Slider("Outer angle", spot.OuterAngle, 1f, 89f, v => spot.OuterAngle = v, "0");
                 g.Slider("Range", spot.Range, 1f, 80f, v => spot.Range = v, "0.0");
+                g.Check("Cast shadow", spot.CastShadow, v => spot.CastShadow = v);
                 break;
         }
 

@@ -22,6 +22,12 @@ struct SpotLight  { vec3 position; vec3 direction; vec3 color; float range; floa
 // per frame
 uniform vec3 uViewPos;
 uniform vec3 uAmbient;
+
+// image-based lighting: the sky as 9 spherical harmonics (linear radiance), set when the physical sky is on
+uniform bool uIbl;
+uniform vec3 uSH[9];
+uniform float uIblDiffuse;
+uniform float uIblSpecular;
 uniform bool uHasDirLight;
 uniform DirLight uDirLight;
 uniform int uPointLightCount;
@@ -31,6 +37,11 @@ uniform int uSpotLightCount;
 uniform bool uShadowsEnabled;
 uniform float uShadowBias;
 uniform sampler2D uShadowMap;
+
+// spot light shadows: one tile (a quarter) of an atlas per spot
+uniform sampler2D uSpotShadowMap;
+uniform mat4 uSpotLightSpace[MAX_SPOT_LIGHTS];
+uniform vec4 uSpotShadow[MAX_SPOT_LIGHTS];   // xy = the tile's corner in the atlas, z = tan(half field of view), w = 1 if this spot casts shadows
 uniform vec4 uHighlight; // a > 0: flat colour override (selection outline)
 uniform int uDebugView;  // 0 = final picture, else one of the DebugView values
 
@@ -65,6 +76,56 @@ uniform bool uHasNormal;
 uniform sampler2D uDiffuseMap;
 uniform sampler2D uSpecularMap;
 uniform sampler2D uNormalMap;
+
+// reflection probe (a photo of the scene, blurred per roughness level) serving this object
+uniform bool uHasProbe;
+uniform samplerCube uProbeMap;
+uniform vec3 uProbeCenter;
+uniform float uProbeRadius;
+uniform bool uProbeBox;
+uniform vec3 uProbeBoxMin;
+uniform vec3 uProbeBoxMax;
+uniform float uProbeIntensity;
+uniform float uProbeLevels;
+uniform float uProbeDiffuse;
+
+// PBR
+uniform float uMetallic;
+uniform float uRoughness;
+uniform vec3 uEmissive;
+uniform bool uHasMR;
+uniform bool uHasAO;
+uniform bool uHasEmissive;
+uniform sampler2D uMRMap;        // g = roughness, b = metallic
+uniform sampler2D uAoMap;        // r = occlusion
+uniform sampler2D uEmissiveMap;
+
+
+// Same basis as SkyHarmonics.Basis on the CPU
+void shBasis(vec3 d, out float y[9])
+{
+    y[0] = 0.282095;
+    y[1] = 0.488603 * d.y;
+    y[2] = 0.488603 * d.z;
+    y[3] = 0.488603 * d.x;
+    y[4] = 1.092548 * d.x * d.y;
+    y[5] = 1.092548 * d.y * d.z;
+    y[6] = 0.315392 * (3.0 * d.z * d.z - 1.0);
+    y[7] = 1.092548 * d.x * d.z;
+    y[8] = 0.546274 * (d.x * d.x - d.y * d.y);
+}
+
+// The sky's light seen from direction d, per band weights (w0, w1, w2): (1, 2/3, 1/4) = light a diffuse surface
+// facing d receives (the cosine lobe), (1, 0.9, 0.55) = a sharper mirror-like view, softened to avoid ringing.
+vec3 shLight(vec3 d, vec3 w)
+{
+    float y[9];
+    shBasis(d, y);
+    vec3 c = uSH[0] * (y[0] * w.x);
+    c += (uSH[1] * y[1] + uSH[2] * y[2] + uSH[3] * y[3]) * w.y;
+    c += (uSH[4] * y[4] + uSH[5] * y[5] + uSH[6] * y[6] + uSH[7] * y[7] + uSH[8] * y[8]) * w.z;
+    return max(c, vec3(0.0));
+}
 
 // 3x3 PCF; returns 0 (lit) .. 1 (shadowed)
 float shadowFactor(vec3 n, vec3 lightDir)
@@ -222,13 +283,65 @@ vec2 rainRipples(vec2 p, float t, float rate)
     return slope * 0.7;
 }
 
-// shin = shininess of the (possibly wet) surface; a sharper highlight is scaled up so it keeps its energy
-vec3 blinnPhong(vec3 n, vec3 v, vec3 l, vec3 lightColor, vec3 albedo, vec3 specColor, float shin, float specFade)
+// Cook-Torrance: GGX distribution, Smith visibility, Schlick Fresnel. The light colours of this engine already include
+// the 1/pi of the diffuse term, so the specular lobe is scaled by pi to match.
+vec3 pbrLight(vec3 n, vec3 v, vec3 l, vec3 lightColor, vec3 diffuseColor, vec3 f0, float rough, float specFade)
 {
-    float diff = max(dot(n, l), 0.0);
+    float nl = max(dot(n, l), 0.0);
+    if (nl <= 0.0) return vec3(0.0);
     vec3 h = normalize(l + v);
-    float spec = diff > 0.0 ? pow(max(dot(n, h), 0.0), shin) * min((shin + 8.0) / (uShininess + 8.0), 4.0) * specFade : 0.0;
-    return lightColor * (albedo * diff + specColor * spec);
+    float nh = max(dot(n, h), 0.0);
+    float nv = max(dot(n, v), 1e-3);
+    float vh = max(dot(v, h), 0.0);
+
+    float a = max(rough * rough, 0.0025);
+    float a2 = a * a;
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * d * d);
+
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    float G = (nl / (nl * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
+
+    vec3 F = f0 + (vec3(1.0) - f0) * pow(1.0 - vh, 5.0);
+    vec3 spec = 3.14159265 * D * G * F / (4.0 * nv) * specFade;
+    return lightColor * (diffuseColor * nl + spec);
+}
+
+// 0 (lit) .. 1 (shadowed) from spot i's shadow map: the surface distance along the spot's axis against what the map saw
+float spotShadow(int i, float range, vec3 n, vec3 l)
+{
+    vec4 info = uSpotShadow[i];
+    if (info.w < 0.5) return 0.0;
+
+    float nl = clamp(dot(n, l), 0.0, 1.0);
+    vec4 w0 = uSpotLightSpace[i] * vec4(fs.worldPos, 1.0);
+    if (w0.w <= 0.0) return 0.0;
+    float texelWorld = 2.0 * w0.w * info.z / 1024.0;   // world size of one shadow texel at this distance
+    vec4 lp = uSpotLightSpace[i] * vec4(fs.worldPos + n * texelWorld * 1.5 * (1.0 - nl), 1.0);
+    vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
+    if (p.z > 1.0 || p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 0.0;
+
+    const float NEAR = 0.1;
+    float far = max(range, NEAR + 1.0);
+    float fragDist = lp.w - texelWorld * (1.0 + 2.0 * (1.0 - nl));   // world-space bias, bigger on grazing surfaces
+
+    const vec2 DISC[8] = vec2[8](
+        vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.094184101, -0.92938870), vec2(0.34495938, 0.29387760),
+        vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464), vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379));
+    float angle = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 rot = vec2(cos(angle), sin(angle));
+    float texel = 1.0 / 1024.0;
+
+    float shadow = 0.0;
+    for (int k = 0; k < 8; ++k)
+    {
+        vec2 offset = vec2(DISC[k].x * rot.x - DISC[k].y * rot.y, DISC[k].x * rot.y + DISC[k].y * rot.x) * 1.6 * texel;
+        vec2 uv = clamp(p.xy + offset, vec2(texel), vec2(1.0 - texel));   // stay inside this spot's tile
+        float d = texture(uSpotShadowMap, info.xy + uv * 0.5).r;
+        float stored = 2.0 * NEAR * far / (far + NEAR - (d * 2.0 - 1.0) * (far - NEAR));   // back to a distance along the axis
+        shadow += (fragDist > stored) ? 1.0 : 0.0;
+    }
+    return shadow / 8.0;
 }
 
 float rangeAttenuation(float dist, float range)
@@ -409,7 +522,23 @@ void main()
     // Foliage: a texture with holes in it (its smallest mip is the average opacity) lets light through its leaves
     bool foliage = uHasDiffuse && textureLod(uDiffuseMap, vec2(0.5), 16.0).a < 0.9;
 
-    vec3 result = uAmbient * albedo * (foliage ? 2.2 : 1.0);
+    // PBR inputs: metallic and roughness (scaled by the glTF map), reflectance at normal incidence, occlusion
+    vec4 mr = uHasMR ? texture(uMRMap, fs.uv) : vec4(1.0);
+    float metallic = uDebugView == 6 ? 0.0 : clamp(uMetallic * mr.b, 0.0, 1.0);
+    float rough = clamp(uRoughness * mr.g, 0.0, 1.0);
+    rough *= sqrt((userShin + 2.0) / (shin + 2.0));   // wet surfaces get glossier
+    rough = clamp(rough, 0.03, 1.0);
+    float occlusion = uHasAO ? texture(uAoMap, fs.uv).r : 1.0;
+    vec3 f0 = mix(clamp(specColor * 0.08, 0.0, 0.3), albedo, metallic);
+    vec3 diffuseColor = albedo * (1.0 - metallic);
+
+    // How much this pixel belongs to the probe: full inside, fading out towards the edge of its range
+    float probeWeight = uHasProbe ? 1.0 - smoothstep(0.6, 1.0, length(fs.worldPos - uProbeCenter) / uProbeRadius) : 0.0;
+
+    vec3 ambientDiffuse = uIbl ? shLight(n, vec3(1.0, 0.6666667, 0.25)) * uIblDiffuse : uAmbient;
+    if (uHasProbe && uProbeDiffuse > 0.0)
+        ambientDiffuse = mix(ambientDiffuse, textureLod(uProbeMap, n, uProbeLevels).rgb * uProbeIntensity, probeWeight * uProbeDiffuse);
+    vec3 result = ambientDiffuse * diffuseColor * occlusion * (foliage ? 2.2 : 1.0);
 
     if (uHasDirLight)
     {
@@ -418,9 +547,9 @@ void main()
         float sunSpec = pow(1.0 - uCloudStorm, 2.0);   // an overcast sky leaves no sun glints
         float clouds = uCloudShadows ? cloudShadowFactor(fs.worldPos, l) : 1.0;
         debugShadow = 1.0 - (1.0 - shadow) * clouds;
-        result += (1.0 - shadow) * clouds * blinnPhong(n, v, l, uDirLight.color, albedo, specColor, shin, sunSpec);
+        result += (1.0 - shadow) * clouds * pbrLight(n, v, l, uDirLight.color, diffuseColor, f0, rough, sunSpec);
         // Sun through and between the leaves: both sides get some, even inside the crown's own shadow
-        if (foliage) result += clouds * uDirLight.color * albedo * 0.45 * mix(1.0, 0.5, shadow);
+        if (foliage) result += clouds * uDirLight.color * diffuseColor * 0.45 * mix(1.0, 0.5, shadow);
         result += (1.0 - shadow) * clouds * uDirLight.color * albedo * max(dot(n, l), 0.0) * causticLight(fs.worldPos);
     }
 
@@ -429,7 +558,7 @@ void main()
         vec3 toLight = uPointLights[i].position - fs.worldPos;
         float dist = length(toLight);
         float att = rangeAttenuation(dist, uPointLights[i].range);
-        result += att * blinnPhong(n, v, toLight / dist, uPointLights[i].color, albedo, specColor, shin, 1.0);
+        result += att * pbrLight(n, v, toLight / dist, uPointLights[i].color, diffuseColor, f0, rough, 1.0);
     }
 
     for (int i = 0; i < uSpotLightCount; ++i)
@@ -440,7 +569,47 @@ void main()
         float theta = dot(l, normalize(-uSpots[i].direction));
         float cone = clamp((theta - uSpots[i].cosOuter) / max(uSpots[i].cosInner - uSpots[i].cosOuter, 1e-4), 0.0, 1.0);
         float att = rangeAttenuation(dist, uSpots[i].range) * cone;
-        result += att * blinnPhong(n, v, l, uSpots[i].color, albedo, specColor, shin, 1.0);
+        float spotLit = 1.0 - (uReceiveShadow ? spotShadow(i, uSpots[i].range, n, l) : 0.0);
+        result += att * spotLit * pbrLight(n, v, l, uSpots[i].color, diffuseColor, f0, rough, 1.0);
+    }
+
+    // The surroundings reflected on the surface: the sky's light (harmonics) or the flat ambient; sharp when glossy, soft when rough
+    {
+        vec3 r = reflect(-v, n);
+        vec3 skyLight;
+        float specAmount = 1.0;
+        if (uIbl)
+        {
+            vec3 sharp = shLight(r, vec3(1.0, 0.9, 0.55));
+            vec3 soft = shLight(r, vec3(1.0, 0.6666667, 0.25));
+            skyLight = mix(sharp, soft, smoothstep(0.1, 0.6, rough));
+            specAmount = uIblSpecular;
+        }
+        else
+        {
+            skyLight = uAmbient * 1.5;
+        }
+        if (uHasProbe)
+        {
+            // The probe's photo of the surroundings, looked up at the blur level of this roughness. The photo was taken from
+            // the probe, so the direction is bent to where the reflected ray hits the box around it (the reflection then
+            // sticks to the walls instead of floating at infinity).
+            vec3 dir = r;
+            if (uProbeBox)
+            {
+                vec3 first = (uProbeBoxMax - fs.worldPos) / r;
+                vec3 second = (uProbeBoxMin - fs.worldPos) / r;
+                vec3 furthest = max(first, second);
+                float hit = min(min(furthest.x, furthest.y), furthest.z);
+                if (hit > 0.0) dir = fs.worldPos + r * hit - uProbeCenter;
+            }
+            vec3 probeLight = textureLod(uProbeMap, dir, rough * uProbeLevels).rgb * uProbeIntensity;
+            skyLight = mix(skyLight, probeLight, probeWeight);
+            specAmount = mix(specAmount, 1.0, probeWeight);
+        }
+        float ndv = clamp(dot(n, v), 0.0, 1.0);
+        vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+        result += skyLight * fres * specAmount * occlusion * (1.0 - 0.5 * rough);
     }
 
     if (uWetness > 0.001)
@@ -486,6 +655,12 @@ void main()
         result = mix(result, uFogColor, 1.0 - exp(-dist * density));
     }
 
-    result += userEmission;
-    FragColor = vec4(result, base.a);
+    vec3 emissive = uEmissive * (uHasEmissive ? texture(uEmissiveMap, fs.uv).rgb : vec3(1.0));
+    result += userEmission + emissive;
+
+    // Screen-space reflections read this back from the HDR image's alpha: 1 - how mirror-like this surface is
+    // (smooth and metallic = high). Alpha 1 (every other shader, blended objects) means "no screen-space reflection".
+    float smoothness = 1.0 - rough;
+    float mirrorness = smoothness * smoothness * mix(0.2, 1.0, metallic);
+    FragColor = vec4(result, base.a >= 0.999 ? 1.0 - mirrorness : base.a);
 }
