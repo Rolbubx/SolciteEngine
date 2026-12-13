@@ -17,7 +17,9 @@ public static class GamePostProcessing
         post.Add(new SsaoEffect());
         post.Add(new VolumetricFogEffect());
         post.Add(new TaaEffect());   // replaces FXAA below while it is on (both together soften the image)
+        post.Add(new MotionBlurEffect { Enabled = !editor });
         post.Add(new DepthOfFieldEffect { FocusDistance = 14f, FocusRange = 12f, MaxBlur = 6f, Enabled = !editor });
+        post.Add(new LensFlareEffect());   // before the bloom, which softens it
         post.Add(new BloomEffect { Threshold = 1.0f, Intensity = 0.35f });
         post.Add(new SunRaysEffect());
         post.Add(new RainEffect());
