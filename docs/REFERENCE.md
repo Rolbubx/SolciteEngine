@@ -24,7 +24,7 @@ SolciteEngine/
   Core/                 window and render loop, scene graph, materials, models, lights, sky, clouds, water, terrain,
                         grass, collisions, post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
-                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect
+                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect
   Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
   Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
@@ -824,6 +824,7 @@ post.Remove(someEffect);
 | `ColorCorrectionEffect` | LDR | `Exposure Temperature Tint HueShift Saturation Vibrance Contrast Brightness Lift Gamma Gain` (all neutral by default) |
 | `ColorGradingEffect` | LDR | simple version: `Brightness Contrast Saturation Tint` |
 | `VignetteEffect` | LDR | `Intensity Radius Softness Roundness` |
+| `FxaaEffect` | LDR | `Subpixel EdgeThreshold EdgeThresholdMin` (anti-aliasing for what MSAA misses; runs before sharpen) |
 | `FilmGrainEffect` | LDR | `Strength` |
 
 ### Parameters by name
