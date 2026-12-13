@@ -644,10 +644,13 @@ to the executable, and copies keep their link (`GameObject.PrefabName`) through 
 
 - **Frustum culling**: objects outside the camera's view are not drawn; water and puddle reflections cull against
   their own mirrored view, and the shadow pass skips casters outside the sun's shadow box.
-- **Occlusion culling**: after the visible objects are drawn, the bounding box of each object with at least
-  `renderer.Occlusion.MinTriangles` (200) triangles is tested against the depth buffer with a GPU query; an object
-  whose box is fully hidden is skipped until a later query sees it again. Answers are read only when ready, so the CPU
-  never waits; an object coming out from behind a wall can appear one frame late.
+- **Occlusion culling (Hi-Z)**: after the opaque objects are drawn, the depth buffer is turned into a pyramid of the
+  farthest depth per block (GL 4.1, fragment passes), and the bounding box of every object with at least
+  `renderer.Occlusion.MinTriangles` (64) triangles is tested against it in one batched pass. An object whose box is
+  entirely behind the occluders is skipped. Answers come back through an asynchronous readback, so the CPU never waits,
+  but they are one to two frames old. Safeguards: the screen margin grows with camera motion, an object is skipped only
+  after two consecutive hidden tests (visible again at once), a camera cut resets everything, and objects near the camera
+  are never hidden. `renderer.Occlusion.ObjectsTested` and the margin show in the debug panel.
 - Opaque objects are drawn front to back, so hidden pixels are rejected before shading.
 - `renderer.FrustumCulling` / `renderer.OcclusionCulling` switch them off; the debug panel's Performance section shows
   how many objects were drawn, off screen, hidden and skipped for shadows.

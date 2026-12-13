@@ -156,6 +156,7 @@ public sealed class Shader : IDisposable
     public void SetInt(string name, int value) => GL.ProgramUniform1(Handle, Location(name), value);
     public void SetBool(string name, bool value) => GL.ProgramUniform1(Handle, Location(name), value ? 1 : 0);
     public void SetFloat(string name, float value) => GL.ProgramUniform1(Handle, Location(name), value);
+    public void SetVector2i(string name, Vector2i v) => GL.ProgramUniform2(Handle, Location(name), v.X, v.Y);
     public void SetVector2(string name, Vector2 v) => GL.ProgramUniform2(Handle, Location(name), v.X, v.Y);
     public void SetVector3(string name, Vector3 v) => GL.ProgramUniform3(Handle, Location(name), v.X, v.Y, v.Z);
     public void SetVector4(string name, Vector4 v) => GL.ProgramUniform4(Handle, Location(name), v.X, v.Y, v.Z, v.W);

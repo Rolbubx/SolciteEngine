@@ -130,6 +130,7 @@ public sealed class DebugUI : IDisposable
         g.Check("Occlusion culling", renderer.OcclusionCulling, v => renderer.OcclusionCulling = v);
         g.LabelValue("Off screen", $"{renderer.ObjectsCulled}");
         g.LabelValue("Hidden behind others", $"{renderer.ObjectsOccluded}");
+        g.LabelValue("Occlusion tested", $"{renderer.Occlusion.ObjectsTested}  (margin {renderer.Occlusion.PaddingPixels:0} px)");
         g.LabelValue("Shadow casters skipped", $"{renderer.ShadowCastersCulled}");
         g.Spacing(2f);
         g.TextDim("F1 mouse capture | F2 this window | F5 shaders | RMB look");

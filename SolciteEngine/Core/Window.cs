@@ -459,7 +459,7 @@ public sealed class Window : GameWindow
 #endif
         if (_maxFrames > 0 && ++_frameCount >= _maxFrames)
         {
-            Log.Info($"Smoke test: {_frameCount} frames in {_clock.Elapsed.TotalSeconds:0.0} s = {_frameCount / _clock.Elapsed.TotalSeconds:0} fps average.");
+            Log.Info($"Smoke test: {_frameCount} frames in {_clock.Elapsed.TotalSeconds:0.0} s = {_frameCount / _clock.Elapsed.TotalSeconds:0} fps average. Last frame: {Renderer.ObjectsDrawn} drawn, {Renderer.ObjectsCulled} off screen, {Renderer.ObjectsOccluded} hidden behind others ({Renderer.Occlusion.ObjectsTested} tested).");
             Close();
         }
     }

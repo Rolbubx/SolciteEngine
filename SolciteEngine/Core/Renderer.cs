@@ -117,7 +117,7 @@ public sealed class Renderer : IDisposable
     /// <summary>Skip objects outside the camera's view (and, for shadows and reflections, outside those views).</summary>
     public bool FrustumCulling { get; set; } = true;
 
-    /// <summary>Skip objects hidden behind others (GPU occlusion queries; see <see cref="OcclusionCuller"/>).</summary>
+    /// <summary>Skip objects hidden behind others (a Hi-Z depth pyramid tested on the GPU; see <see cref="OcclusionCuller"/>).</summary>
     public bool OcclusionCulling { get; set; } = true;
 
     /// <summary>Settings of the occlusion culling (which objects are worth testing).</summary>
@@ -146,7 +146,7 @@ public sealed class Renderer : IDisposable
         _rippleMap.SetMaxAnisotropy(16f);   // ripples stay sharp at grazing angles instead of blurring into mush
         Shadow = new ShadowMap(4096);
         Post = new PostProcess(shaderDirectory) { ExtraEffects = ScreenPasses };
-        _occlusion = new OcclusionCuller();
+        _occlusion = new OcclusionCuller(shaderDirectory);
 
         _width = Math.Max(1, width);
         _height = Math.Max(1, height);
@@ -167,6 +167,7 @@ public sealed class Renderer : IDisposable
             yield return WaterShader;
             yield return GrassShader;
             yield return _probeFilter;
+            foreach (var shader in _occlusion.Shaders) yield return shader;
             foreach (var shader in Post.EffectShaders) yield return shader;
         }
     }
@@ -279,7 +280,7 @@ public sealed class Renderer : IDisposable
             new Vector4(0f, 0f, 0f, 1f));
 
         // Opaque objects front to back (the depth test then skips hidden pixels early), minus those the occlusion
-        // queries found hidden; then new queries against the depth just drawn, answered on a later frame.
+        // tests found hidden; then new tests against the depth just drawn (a Hi-Z pyramid), answered a frame or two later.
         ObjectsOccluded = 0;
         bool occlusion = OcclusionCulling && !Wireframe;
         foreach (var obj in _opaque)
@@ -293,7 +294,7 @@ public sealed class Renderer : IDisposable
         }
         if (occlusion)
         {
-            _occlusion.IssueQueries(_opaque, Depth, camera.ViewMatrix * camera.ProjectionMatrix, camera.Position, camera.Near);
+            _occlusion.Test(_opaque, _sceneBuffer, camera);
             Lit.Use();
         }
 
