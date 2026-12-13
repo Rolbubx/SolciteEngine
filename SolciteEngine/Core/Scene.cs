@@ -38,6 +38,9 @@ public sealed class Scene : IDisposable
     public Sun? Sun { get; set; }
     public List<PointLight> PointLights { get; } = new();
 
+    /// <summary>Reflection probes: pictures of the scene that shiny surfaces reflect (see <see cref="ReflectionProbe"/>).</summary>
+    public List<ReflectionProbe> ReflectionProbes { get; } = new();
+
     /// <summary>The scene's spot lights (up to <see cref="MaxSpotLights"/> are drawn).</summary>
     public List<SpotLight> SpotLights { get; } = new();
 
@@ -430,6 +433,7 @@ public sealed class Scene : IDisposable
     public void Dispose()
     {
         Clear();
+        foreach (var probe in ReflectionProbes) probe.Dispose();
         Skybox?.Dispose();
         Skybox = null;
         Grass?.Dispose();

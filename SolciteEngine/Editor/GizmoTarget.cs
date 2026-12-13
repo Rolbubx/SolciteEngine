@@ -56,6 +56,8 @@ public sealed class GizmoTarget
         if (light.Follow != null) light.AttachTo(light.Follow);
     });
 
+    public static GizmoTarget For(ReflectionProbe probe) => new(() => probe.Position, p => probe.Position = p);
+
     /// <summary>Water moves (the Y arrow changes its level) and scales: X and Z resize it, the height does nothing.</summary>
     public static GizmoTarget For(Water water) => new(() => water.Position, p => water.Position = p)
     {

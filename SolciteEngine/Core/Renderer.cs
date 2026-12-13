@@ -31,6 +31,9 @@ public sealed class Renderer : IDisposable
     private Framebuffer? _puddleBuffer;
     private bool _puddleReady;
     private bool _inMirror;
+    private bool _capturingProbe;
+    private readonly Shader _probeFilter;
+    private int _emptyVertexArray;
 
     // The main pass's frame settings, replayed on custom shader programs the first time each is used
     private Scene? _frameScene;
@@ -138,6 +141,7 @@ public sealed class Renderer : IDisposable
         PostShader = Load(shaderDirectory, "post");
         WaterShader = Load(shaderDirectory, "water");
         GrassShader = Load(shaderDirectory, "grass");
+        _probeFilter = Load(shaderDirectory, "probe_filter");
         _rippleMap = Texture.FromPixels(WaterNoise.NormalMap(512, 7), 512, 512, "water ripples", srgb: false);
         _rippleMap.SetMaxAnisotropy(16f);   // ripples stay sharp at grazing angles instead of blurring into mush
         Shadow = new ShadowMap(4096);
@@ -162,6 +166,7 @@ public sealed class Renderer : IDisposable
             yield return PostShader;
             yield return WaterShader;
             yield return GrassShader;
+            yield return _probeFilter;
             foreach (var shader in Post.EffectShaders) yield return shader;
         }
     }
@@ -246,6 +251,8 @@ public sealed class Renderer : IDisposable
             RenderMirror(_puddleBuffer, scene.PuddleLevel, scene, camera, shadows);
             _puddleReady = true;
         }
+
+        UpdateProbes(scene, camera, shadows);
 
         // Temporal anti-aliasing: every frame the image is shifted by a fraction of a pixel (cleared again at the end)
         if (Post.Get<Effects.TaaEffect>() is { Enabled: true } taa)
@@ -625,6 +632,125 @@ public sealed class Renderer : IDisposable
         }
     }
 
+    // ---- reflection probes ------------------------------------------------------------------------
+
+    /// <summary>Takes the pictures that are due (at most one probe per frame, so a scene full of probes does not stall).</summary>
+    private void UpdateProbes(Scene scene, Camera camera, bool shadows)
+    {
+        if (scene.ReflectionProbes.Count == 0) return;
+        long now = Environment.TickCount64;
+        foreach (var probe in scene.ReflectionProbes)
+        {
+            if (!probe.Enabled) continue;
+            bool moved = probe.Maps != null && probe.CapturedAt != probe.Position;
+            bool resized = probe.Maps != null && probe.Maps.Resolution != Math.Clamp(probe.Resolution, 32, 1024);
+            bool due = probe.Maps == null || probe.Dirty || moved || resized ||
+                       (probe.Realtime && now - probe.CapturedTick >= probe.Interval * 1000f);
+            if (!due) continue;
+
+            CaptureProbe(probe, scene, camera, shadows);
+            return;
+        }
+    }
+
+    /// <summary>Renders the scene from the probe in the six directions, then blurs the result into the roughness chain.</summary>
+    private void CaptureProbe(ReflectionProbe probe, Scene scene, Camera camera, bool shadows)
+    {
+        int resolution = Math.Clamp(probe.Resolution, 32, 1024);
+        if (probe.Maps == null || probe.Maps.Resolution != resolution)
+        {
+            probe.Maps?.Dispose();
+            probe.Maps = new ProbeMaps(resolution);
+        }
+        var maps = probe.Maps;
+
+        _capturingProbe = true;
+        _inMirror = true;   // the clouds' shadows are too costly for a small picture
+        var projection = Matrix4.CreatePerspectiveFieldOfView(MathF.PI * 0.5f, 1f, 0.1f, camera.Far);
+        var clear = MathUtil.ToLinear(ClearColor);
+        var clearColor = new Vector4(clear.X, clear.Y, clear.Z, 1f);
+
+        for (int face = 0; face < 6; face++)
+        {
+            maps.BeginFace(face, clearColor);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthFunc(DepthFunction.Less);
+            GL.Disable(EnableCap.Blend);
+            SetPolygonMode(false);
+
+            var view = ProbeMaps.FaceView(face, probe.Position);
+            Lit.Use();
+            SetFrameUniforms(scene, view, projection, probe.Position, shadows, new Vector4(0f, 0f, 0f, 1f));
+            var frustum = new Frustum(view * projection);
+            foreach (var obj in _visible)
+            {
+                if (!obj.Visible || obj.Overlay || obj.EditorOnly || obj.IsTransparent) continue;
+                if (FrustumCulling && !frustum.Intersects(obj.Bounds)) continue;
+                DrawObject(obj, camera);
+            }
+
+            if (SkyboxEnabled && scene.Skybox != null)
+            {
+                var skyProgram = SkyProgram(scene, probe.Position);
+                SetFogUniforms(skyProgram, scene);
+                skyProgram.SetBool("uOcean", false);
+                scene.Skybox.Draw(view, projection, probe.Position, skyProgram, scene.Sun);
+                Lit.Use();
+            }
+        }
+
+        maps.FinishCapture();
+        if (_emptyVertexArray == 0) _emptyVertexArray = GL.GenVertexArray();
+        maps.Filter(_probeFilter, _emptyVertexArray);
+
+        _capturingProbe = false;
+        _inMirror = false;
+        probe.Dirty = false;
+        probe.CapturedAt = probe.Position;
+        probe.CapturedTick = Environment.TickCount64;
+        ObjectsDrawn = 0;
+        DrawCalls = 0;
+    }
+
+    /// <summary>Gives the lit shader the probe that serves this object (the closest one whose range reaches it).</summary>
+    private void SetProbe(Shader shader, GameObject obj)
+    {
+        ReflectionProbe? best = null;
+        float bestDistance = float.MaxValue;
+        if (!_capturingProbe && _frameScene is { ReflectionProbes.Count: > 0 } scene)
+        {
+            var bounds = obj.Bounds;
+            foreach (var probe in scene.ReflectionProbes)
+            {
+                if (!probe.Enabled || probe.Maps == null || probe.CapturedAt.X != probe.CapturedAt.X) continue;
+                // distance from the probe to the closest point of the object's box (a big floor counts as near)
+                var closest = Vector3.ComponentMin(Vector3.ComponentMax(probe.Position, bounds.Min), bounds.Max);
+                float distance = (closest - probe.Position).Length;
+                if (distance < probe.Radius && distance < bestDistance)
+                {
+                    best = probe;
+                    bestDistance = distance;
+                }
+            }
+        }
+
+        shader.SetBool("uHasProbe", best != null);
+        if (best == null) return;
+
+        best.GetBox(out var boxMin, out var boxMax);
+        shader.SetVector3("uProbeCenter", best.Position);
+        shader.SetFloat("uProbeRadius", MathF.Max(best.Radius, 0.01f));
+        shader.SetBool("uProbeBox", best.BoxProjection);
+        shader.SetVector3("uProbeBoxMin", boxMin);
+        shader.SetVector3("uProbeBoxMax", boxMax);
+        shader.SetFloat("uProbeIntensity", best.Intensity);
+        shader.SetFloat("uProbeLevels", best.Maps!.Levels - 1);
+        shader.SetFloat("uProbeDiffuse", Math.Clamp(best.DiffuseInfluence, 0f, 1f));
+        GL.ActiveTexture(TextureUnit.Texture12);
+        GL.BindTexture(TextureTarget.TextureCubeMap, best.Maps.Filtered);
+        GL.ActiveTexture(TextureUnit.Texture0);
+    }
+
     private void Classify(Camera camera)
     {
         _opaque.Clear();
@@ -697,6 +823,7 @@ public sealed class Renderer : IDisposable
                     default: program.SetVector3(param.Name, new Vector3(value.X, value.Y, value.Z)); break;
                 }
             }
+            SetProbe(program, obj);
             obj.Draw(camera, program, Wireframe);
             Lit.Use();
             ObjectsDrawn++;
@@ -704,6 +831,7 @@ public sealed class Renderer : IDisposable
             return;
         }
 
+        SetProbe(Lit, obj);
         obj.Draw(camera, Lit, Wireframe);
         ObjectsDrawn++;
         DrawCalls += obj.Model.Parts.Count;
@@ -781,8 +909,8 @@ public sealed class Renderer : IDisposable
     /// <summary>Texture units from here on hold the <c>texture</c> params of custom shaders (lower ones are the engine's).</summary>
     private const int FirstShaderTextureUnit = 8;
 
-    /// <summary>The last unit custom shaders may use (13 holds the spot shadow atlas, 14 the cloud weather, 15 is a scratch unit for uploads): 5 textures.</summary>
-    private const int LastShaderTextureUnit = 12;
+    /// <summary>The last unit custom shaders may use (12 holds the reflection probe, 13 the spot shadow atlas, 14 the cloud weather, 15 is a scratch unit for uploads): 4 textures.</summary>
+    private const int LastShaderTextureUnit = 11;
 
     private Texture? _white;
     private readonly HashSet<string> _missingTextures = new(StringComparer.OrdinalIgnoreCase);
@@ -886,6 +1014,8 @@ public sealed class Renderer : IDisposable
         shader.SetInt("uMRMap", 4);
         shader.SetInt("uAoMap", 6);
         shader.SetInt("uEmissiveMap", 15);
+        shader.SetInt("uProbeMap", 12);   // a cube sampler must never share a unit with a 2D one
+        shader.SetBool("uHasProbe", false);
         shader.SetBool("uShadowsEnabled", shadows);
         if (shadows)
         {
@@ -1006,6 +1136,8 @@ public sealed class Renderer : IDisposable
         Post.Dispose();
         Shadow.Dispose();
         SpotShadows.Dispose();
+        _probeFilter.Dispose();
+        if (_emptyVertexArray != 0) GL.DeleteVertexArray(_emptyVertexArray);
         _sceneBuffer.Dispose();
         _resolveBuffer?.Dispose();
         _refractionBuffer?.Dispose();

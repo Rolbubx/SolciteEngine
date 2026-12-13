@@ -640,6 +640,28 @@ glTF/GLB models bring their own factors and maps; the inspector's Material secti
 override the model's. `obj.Material.Metallic = 1f; obj.Material.Roughness = 0.25f;` makes a polished metal.
 Separate roughness-only or metalness-only images (FBX/OBJ) are not read yet.
 
+### Reflection probes
+
+A `ReflectionProbe` photographs the scene from a point (six renders into a cubemap, blurred into one level per roughness) so
+shiny surfaces reflect the real surroundings instead of only the sky. Add one with the Hierarchy's "+" menu (Reflection
+probe) or in code:
+
+```csharp
+scene.ReflectionProbes.Add(new ReflectionProbe(new Vector3(0, 1.6f, 0)) { Radius = 12f, Realtime = false });
+```
+
+| Property | Meaning |
+|---|---|
+| `Position`, `Radius` | where the picture is taken, and how far it serves (an object uses the closest probe whose range reaches it; it fades out towards the edge) |
+| `BoxProjection`, `BoxSize` | treat the picture as taken inside a box (default twice the radius): reflections then stick to the walls of a room or yard. Off for open land |
+| `Resolution` | pixels per side (64 .. 512, default 128) |
+| `Realtime`, `Interval` | false: taken once when the scene starts (call `Recapture()`, or press Capture in the editor, after changing the scene); true: retaken every `Interval` seconds, at most one probe per frame |
+| `Intensity` | brightness of the reflection |
+| `DiffuseInfluence` | 0 = reflections only; 1 = the picture also lights the objects near it (a coloured wall tints them), replacing the sky's ambient light |
+
+The picture contains the opaque objects and the sky (not water, grass or transparent objects) and no post-processing. The
+water and the puddles keep their own mirrors. Metallic, low-roughness materials show it best.
+
 ### Key callbacks
 
 Any object can react to the keyboard. The callbacks are properties that can be null (the default); when set they are
@@ -692,8 +714,8 @@ scene.Sun  = new Sun { TimeOfDay = 16f };                                       
 
 **Spot light shadows** — `new SpotLight(...) { CastShadow = true }` (or "Cast shadow" in the inspector): objects with
 `CastShadow` then block that light. Each shadow-casting spot costs one extra depth pass, rendered into a tile of a shared
-atlas (1024 x 1024 per spot, up to 4 spots). Point lights do not cast shadows. Custom shaders get 5 texture slots
-(unit 13 now holds the atlas).
+atlas (1024 x 1024 per spot, up to 4 spots). Point lights do not cast shadows. Custom shaders get 4 texture slots
+(units 12 and 13 hold the reflection probe and the atlas).
 
 **Add a debug panel** — add a `DrawMyPanel()` method to `UI/DebugUI.cs` using `Gui` widgets (`g.Slider("Label", value, min, max, v => ...)`, `g.Button(...)`), and call it
 from `Draw`. It has access to `_window.Scene`, `_window.Camera` and `_window.Renderer`.

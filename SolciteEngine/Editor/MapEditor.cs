@@ -246,6 +246,7 @@ public sealed partial class MapEditor : IDisposable
         {
             PointLight p => GizmoTarget.For(p),
             SpotLight s => GizmoTarget.For(s),
+            ReflectionProbe r => GizmoTarget.For(r),
             _ => Selected is { IsDestroyed: false } obj ? GizmoTarget.For(obj) : null,
         };
     }
@@ -380,6 +381,13 @@ public sealed partial class MapEditor : IDisposable
         {
             Scene.PointLights.Remove(point);
             Say($"Deleted '{point.Name}'.");
+            SelectLight(null);
+        }
+        else if (SelectedLight is ReflectionProbe probe)
+        {
+            Scene.ReflectionProbes.Remove(probe);
+            probe.Dispose();
+            Say($"Deleted '{probe.Name}'.");
             SelectLight(null);
         }
         else if (SelectedLight is SpotLight spot)
@@ -815,6 +823,18 @@ public sealed partial class MapEditor : IDisposable
         Scene.AddLight(light);
         if (Scene.PointLights.Contains(light)) SelectLight(light);
         Say("Added a point light: drag it in the viewport or tune it in the Inspector.");
+    }
+
+    /// <summary>A reflection probe a little in front of the camera, at about head height.</summary>
+    private void AddReflectionProbe()
+    {
+        var position = _window.Camera.Position + _window.Camera.Front * 4f;
+        string name = "Reflection Probe";
+        for (int i = 2; Scene.ReflectionProbes.Any(p => p.Name == name); i++) name = $"Reflection Probe {i}";
+        var probe = new ReflectionProbe(position) { Name = name };
+        Scene.ReflectionProbes.Add(probe);
+        SelectLight(probe);
+        Say("Added a reflection probe: shiny objects within its Radius reflect the scene around it. Place it in the middle of the room or yard and press Capture after moving things.");
     }
 
     /// <summary>A spot light a little above the point in front of the camera, shining the way the camera looks (tilted down).</summary>

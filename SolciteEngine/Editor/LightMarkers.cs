@@ -19,6 +19,7 @@ public sealed class LightMarkers
     {
         PointLight p => p.Position,
         SpotLight s => s.Position,
+        ReflectionProbe r => r.Position,
         _ => Vector3.Zero,
     };
 
@@ -26,6 +27,7 @@ public sealed class LightMarkers
     {
         foreach (var point in Scene.PointLights) yield return point;
         foreach (var spot in Scene.SpotLights) yield return spot;
+        foreach (var probe in Scene.ReflectionProbes) yield return probe;
     }
 
     /// <summary>Creates, moves and removes the markers; call every frame.</summary>

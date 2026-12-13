@@ -95,6 +95,11 @@ public static class EnvironmentExporter
             w.Line($"scene.AddLight(new SpotLight({V3(spot.Position)}, {V3(spot.Direction)})");
             w.Initializer(spot, null, exclude: new[] { "Position", "Direction" }, closing: ");");
         }
+        foreach (var probe in scene.ReflectionProbes)
+        {
+            w.Line($"scene.ReflectionProbes.Add(new ReflectionProbe({V3(probe.Position)})");
+            w.Initializer(probe, null, exclude: new[] { "Position" }, closing: ");");
+        }
 
         w.Close();
         w.Close();

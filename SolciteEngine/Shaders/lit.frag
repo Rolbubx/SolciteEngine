@@ -75,6 +75,18 @@ uniform sampler2D uDiffuseMap;
 uniform sampler2D uSpecularMap;
 uniform sampler2D uNormalMap;
 
+// reflection probe (a photo of the scene, blurred per roughness level) serving this object
+uniform bool uHasProbe;
+uniform samplerCube uProbeMap;
+uniform vec3 uProbeCenter;
+uniform float uProbeRadius;
+uniform bool uProbeBox;
+uniform vec3 uProbeBoxMin;
+uniform vec3 uProbeBoxMax;
+uniform float uProbeIntensity;
+uniform float uProbeLevels;
+uniform float uProbeDiffuse;
+
 // PBR
 uniform float uMetallic;
 uniform float uRoughness;
@@ -499,7 +511,13 @@ void main()
     vec3 f0 = mix(clamp(specColor * 0.08, 0.0, 0.3), albedo, metallic);
     vec3 diffuseColor = albedo * (1.0 - metallic);
 
-    vec3 result = (uIbl ? shLight(n, vec3(1.0, 0.6666667, 0.25)) * uIblDiffuse : uAmbient) * diffuseColor * occlusion;
+    // How much this pixel belongs to the probe: full inside, fading out towards the edge of its range
+    float probeWeight = uHasProbe ? 1.0 - smoothstep(0.6, 1.0, length(fs.worldPos - uProbeCenter) / uProbeRadius) : 0.0;
+
+    vec3 ambientDiffuse = uIbl ? shLight(n, vec3(1.0, 0.6666667, 0.25)) * uIblDiffuse : uAmbient;
+    if (uHasProbe && uProbeDiffuse > 0.0)
+        ambientDiffuse = mix(ambientDiffuse, textureLod(uProbeMap, n, uProbeLevels).rgb * uProbeIntensity, probeWeight * uProbeDiffuse);
+    vec3 result = ambientDiffuse * diffuseColor * occlusion;
 
     if (uHasDirLight)
     {
@@ -546,6 +564,24 @@ void main()
         else
         {
             skyLight = uAmbient * 1.5;
+        }
+        if (uHasProbe)
+        {
+            // The probe's photo of the surroundings, looked up at the blur level of this roughness. The photo was taken from
+            // the probe, so the direction is bent to where the reflected ray hits the box around it (the reflection then
+            // sticks to the walls instead of floating at infinity).
+            vec3 dir = r;
+            if (uProbeBox)
+            {
+                vec3 first = (uProbeBoxMax - fs.worldPos) / r;
+                vec3 second = (uProbeBoxMin - fs.worldPos) / r;
+                vec3 furthest = max(first, second);
+                float hit = min(min(furthest.x, furthest.y), furthest.z);
+                if (hit > 0.0) dir = fs.worldPos + r * hit - uProbeCenter;
+            }
+            vec3 probeLight = textureLod(uProbeMap, dir, rough * uProbeLevels).rgb * uProbeIntensity;
+            skyLight = mix(skyLight, probeLight, probeWeight);
+            specAmount = mix(specAmount, 1.0, probeWeight);
         }
         float ndv = clamp(dot(n, v), 0.0, 1.0);
         vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
