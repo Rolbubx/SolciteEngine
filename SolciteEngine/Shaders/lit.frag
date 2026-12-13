@@ -22,6 +22,12 @@ struct SpotLight  { vec3 position; vec3 direction; vec3 color; float range; floa
 // per frame
 uniform vec3 uViewPos;
 uniform vec3 uAmbient;
+
+// image-based lighting: the sky as 9 spherical harmonics (linear radiance), set when the physical sky is on
+uniform bool uIbl;
+uniform vec3 uSH[9];
+uniform float uIblDiffuse;
+uniform float uIblSpecular;
 uniform bool uHasDirLight;
 uniform DirLight uDirLight;
 uniform int uPointLightCount;
@@ -63,6 +69,33 @@ uniform bool uHasNormal;
 uniform sampler2D uDiffuseMap;
 uniform sampler2D uSpecularMap;
 uniform sampler2D uNormalMap;
+
+
+// Same basis as SkyHarmonics.Basis on the CPU
+void shBasis(vec3 d, out float y[9])
+{
+    y[0] = 0.282095;
+    y[1] = 0.488603 * d.y;
+    y[2] = 0.488603 * d.z;
+    y[3] = 0.488603 * d.x;
+    y[4] = 1.092548 * d.x * d.y;
+    y[5] = 1.092548 * d.y * d.z;
+    y[6] = 0.315392 * (3.0 * d.z * d.z - 1.0);
+    y[7] = 1.092548 * d.x * d.z;
+    y[8] = 0.546274 * (d.x * d.x - d.y * d.y);
+}
+
+// The sky's light seen from direction d, per band weights (w0, w1, w2): (1, 2/3, 1/4) = light a diffuse surface
+// facing d receives (the cosine lobe), (1, 0.9, 0.55) = a sharper mirror-like view, softened to avoid ringing.
+vec3 shLight(vec3 d, vec3 w)
+{
+    float y[9];
+    shBasis(d, y);
+    vec3 c = uSH[0] * (y[0] * w.x);
+    c += (uSH[1] * y[1] + uSH[2] * y[2] + uSH[3] * y[3]) * w.y;
+    c += (uSH[4] * y[4] + uSH[5] * y[5] + uSH[6] * y[6] + uSH[7] * y[7] + uSH[8] * y[8]) * w.z;
+    return max(c, vec3(0.0));
+}
 
 // 3x3 PCF; returns 0 (lit) .. 1 (shadowed)
 float shadowFactor(vec3 n, vec3 lightDir)
@@ -388,7 +421,7 @@ void main()
         specColor *= 1.0 + 2.5 * shoreWet;
     }
 
-    vec3 result = uAmbient * albedo;
+    vec3 result = (uIbl ? shLight(n, vec3(1.0, 0.6666667, 0.25)) * uIblDiffuse : uAmbient) * albedo;
 
     if (uHasDirLight)
     {
@@ -417,6 +450,21 @@ void main()
         float cone = clamp((theta - uSpots[i].cosOuter) / max(uSpots[i].cosInner - uSpots[i].cosOuter, 1e-4), 0.0, 1.0);
         float att = rangeAttenuation(dist, uSpots[i].range) * cone;
         result += att * blinnPhong(n, v, l, uSpots[i].color, albedo, specColor, shin, 1.0);
+    }
+
+    // Shiny surfaces reflect the sky: sharp on glossy ones, a soft glow on rough ones
+    if (uIbl && uIblSpecular > 0.0)
+    {
+        float roughness = clamp(sqrt(2.0 / (shin + 2.0)), 0.0, 1.0);
+        vec3 r = reflect(-v, n);
+        vec3 sharp = shLight(r, vec3(1.0, 0.9, 0.55));
+        vec3 soft = shLight(r, vec3(1.0, 0.6666667, 0.25));
+        vec3 skyLight = mix(sharp, soft, smoothstep(0.1, 0.6, roughness));
+        float ndv = clamp(dot(n, v), 0.0, 1.0);
+        vec3 f0 = clamp(specColor * 0.08, 0.0, 0.25);
+        vec3 fres = f0 + (vec3(1.0) - f0) * pow(1.0 - ndv, 5.0) * (1.0 - roughness);
+        // a reflection pointing into the ground sees the ground, not the sky: already in the harmonics
+        result += skyLight * fres * uIblSpecular * (1.0 - 0.6 * roughness);
     }
 
     if (uWetness > 0.001)

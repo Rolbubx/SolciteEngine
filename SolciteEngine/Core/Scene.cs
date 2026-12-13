@@ -55,6 +55,11 @@ public sealed class Scene : IDisposable
     public Color4 AmbientColor { get; set; } = new(0.6f, 0.7f, 0.9f, 1f);
     public float AmbientIntensity { get; set; } = 0.15f;
 
+    /// <summary>The sky's light as 9 spherical harmonics (linear), set by the physical sky; null = flat ambient only.</summary>
+    internal Vector3[]? SkyHarmonics { get; set; }
+    internal float IblDiffuse { get; set; } = 1f;
+    internal float IblSpecular { get; set; } = 1f;
+
     public Skybox? Skybox { get; set; }
 
     /// <summary>The scripting API, set by the window that runs this scene.</summary>

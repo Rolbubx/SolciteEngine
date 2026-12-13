@@ -812,6 +812,14 @@ public sealed class Renderer : IDisposable
         shader.SetVector4("uClipPlane", clipPlane);
         shader.SetVector3("uAmbient", MathUtil.ToLinear(scene.AmbientColor) * scene.AmbientIntensity * scene.AmbientDim);
         shader.SetVector4("uHighlight", Vector4.Zero);
+        var harmonics = scene.SkyHarmonics;
+        shader.SetBool("uIbl", harmonics != null);
+        if (harmonics != null)
+        {
+            for (int i = 0; i < 9; i++) shader.SetVector3(ShHarmonicFields[i], harmonics[i] * scene.AmbientDim);
+            shader.SetFloat("uIblDiffuse", scene.IblDiffuse);
+            shader.SetFloat("uIblSpecular", scene.IblSpecular);
+        }
 
         shader.SetInt("uDiffuseMap", 0);
         shader.SetInt("uSpecularMap", 1);
@@ -897,6 +905,7 @@ public sealed class Renderer : IDisposable
         shader.SetInt("uSpotLightCount", spots);
     }
 
+    private static readonly string[] ShHarmonicFields = Enumerable.Range(0, 9).Select(i => $"uSH[{i}]").ToArray();
     private static readonly string[] SpotLightFields = Enumerable.Range(0, Scene.MaxSpotLights).Select(i => $"uSpots[{i}]").ToArray();
 
     private static string[] BuildPointLightFields()

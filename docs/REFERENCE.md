@@ -704,7 +704,7 @@ scene.Skybox = new Skybox(new PhysicalSky { MieCoefficient = 0.03f });
 ```
 
 - It describes the air only: `Brightness`, `MieCoefficient` + `MieAnisotropy` (haze), `RayleighCoefficient` (air
-  colour), `PlanetRadius`/`AtmosphereHeight`, `GroundAlbedo`, `Stars`, `AmbientScale`, `NightAmbient`.
+  colour), `PlanetRadius`/`AtmosphereHeight`, `GroundAlbedo`, `Stars`, `AmbientScale`, `NightAmbient`, plus image-based lighting: `ImageBasedLighting`, `IblDiffuse`, `IblSpecular` (the sky lights objects from every direction and shiny surfaces reflect it; 9 spherical harmonics rebuilt when the sun or sky changes).
 - With the sun's `AtmosphericLighting` on, it also sets the scene's ambient colour/intensity from the sky, so shadows,
   sun rays and bloom follow the time of day.
 - Limits: single scattering only (no multiple scattering or ozone), so twilight is darker than reality, and
