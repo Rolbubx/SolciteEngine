@@ -30,7 +30,7 @@ it in C#, and ship a game that contains only the runtime it needs.
 
 ## Requirements
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) for building from source (release builds ship it, see below)
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
 - A GPU and driver with OpenGL 4.1 core support (Windows, Linux and macOS)
 - Linux: `libglfw3` and `libassimp5` (or the equivalent for your distribution)
 
@@ -50,8 +50,8 @@ are in `.run/`.
 
 Each release has `SolciteEngine-Editor-win-x64.msi`, a Windows Installer package of the editor. It installs for the
 current user (no admin rights) into `%LocalAppData%\Programs\SolciteEngine`, adds Start menu and desktop shortcuts and
-an entry in *Apps & features* (uninstall, repair), and replaces any SolciteEngine it finds. Nothing else needs to be
-installed: the editor is self-contained and ships the .NET SDK and the NuGet packages, so **Build game** works offline. Silent install: `msiexec /i SolciteEngine-Editor-win-x64.msi /qn`. Build one locally with
+an entry in *Apps & features* (uninstall, repair), and replaces any SolciteEngine it finds. It needs the .NET 8 runtime
+(or newer). Silent install: `msiexec /i SolciteEngine-Editor-win-x64.msi /qn`. Build one locally with
 `./installer/build-msi.ps1` (WiX v5, restored by `dotnet`; output in `installer/bin/Release`).
 
 ### First launch
@@ -152,9 +152,8 @@ the project folder (commit it) and applied by **Compile**:
 
 **Build game** (top of the window) compiles, then runs `dotnet publish` of the generated game for the chosen platform (Windows
 x64, Linux x64, macOS Apple silicon or Intel) into `builds/<name>-<platform>/` in the project, showing the output as it
-comes; **Cancel** stops it and **Open folder** shows the result. The editor's release builds ship the .NET 8 SDK (`sdk/`) and
-every NuGet package a game needs (`packages/`), so nothing else is installed; a source build uses the `dotnet` on the PATH
-(and needs the engine sources, which the game is built against). ReadyToRun and Native AOT build for the system the editor runs on; Standard builds for any
+comes; **Cancel** stops it and **Open folder** shows the result. It needs the .NET 8 SDK on the PATH and the engine sources
+(the game is built against them). ReadyToRun and Native AOT build for the system the editor runs on; Standard builds for any
 platform. From the command line, `--build-game` does the same and closes with exit code 0 (built) or 1 (failed):
 `dotnet run --project SolciteEngine -c Editor -- --project Project-MyGame --build-game`.
 
