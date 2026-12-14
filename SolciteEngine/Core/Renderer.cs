@@ -320,7 +320,7 @@ public sealed class Renderer : IDisposable
         {
             GL.Enable(EnableCap.Blend);
             // Colour blends normally; the destination alpha (the screen-space reflection mask) is left alone.
-            GL.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.Zero, BlendingFactor.One);
+            GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.Zero, BlendingFactorDest.One);
             GL.DepthMask(false);
             foreach (var obj in _transparent) DrawObject(obj, camera);
             GL.DepthMask(true);
