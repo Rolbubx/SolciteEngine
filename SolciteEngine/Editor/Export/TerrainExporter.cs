@@ -29,6 +29,12 @@ public static class TerrainExporter
             string name = Identifier(terrain.Object.Name) + ".terrain";
             if (context.Assets.WriteData("Terrains", name, terrain.SaveData) is { } data)
                 w.Line($"terrain.LoadData({Str(data)});");
+            if (terrain.Object.IsCollisionShape)
+            {
+                w.Line("terrain.Object.IsCollisionShape = true;");
+                w.Line("terrain.Object.Wireframe = true;");
+                w.Line("terrain.Object.CastShadow = false;");
+            }
             w.Line("scene.Add(terrain);");
             w.Indent--;
             w.Line("}");

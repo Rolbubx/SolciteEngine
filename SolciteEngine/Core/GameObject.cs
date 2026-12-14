@@ -179,6 +179,12 @@ public sealed class GameObject
     public bool CastShadow { get; set; } = true;
     public bool ReceiveShadow { get; set; } = true;
 
+    /// <summary>Lets <see cref="Scripting.Decal"/>s show on this object (untick it for characters and things that move through them).</summary>
+    public bool ReceiveDecals { get; set; } = true;
+
+    /// <summary>Which of this frame's decals touch this object (bit i = decal i of the renderer's list); set by the renderer.</summary>
+    internal Vector2i DecalMask;
+
     /// <summary>
     /// Shows this object in the screen-space reflections of reflective surfaces (see <see cref="Material.Reflection"/>).
     /// Off by default: tick it on the objects that should be mirrored.
@@ -188,7 +194,28 @@ public sealed class GameObject
     public bool CullFace { get; set; } = true;
 
     /// <summary>How solid this object is for <see cref="Scene.MoveAndSlide"/> (default: exact triangle mesh).</summary>
-    public CollisionMode Collision { get; set; } = CollisionMode.Mesh;
+    public CollisionMode Collision
+    {
+        // With the scene's own collisions on, a running game ignores the geometry: only the collision shapes are solid
+        // (and whatever moves by physics or is marked to keep its collision). While editing, the object's own value shows.
+        get => Scene is { CustomCollisions: true, Simulate: true } && !IsCollisionShape && !KeepCollision && GetScript<Scripting.Rigidbody>() == null
+            ? CollisionMode.None
+            : _collision;
+        set => _collision = value;
+    }
+
+    private CollisionMode _collision = CollisionMode.Mesh;
+
+    /// <summary>The value set on this object, whether or not <see cref="Scene.CustomCollisions"/> overrides it.</summary>
+    public CollisionMode OwnCollision => _collision;
+
+    /// <summary>A shape made for <see cref="Scene.CustomCollisions"/>: solid, and only drawn while the editor is editing collisions.</summary>
+    public bool IsCollisionShape { get; set; }
+
+    /// <summary>Stays solid when the scene uses its own collision shapes (for example a car).</summary>
+    public bool KeepCollision { get; set; }
+
+    internal bool HiddenShape => IsCollisionShape && Scene is not { ShowCollisionShapes: true };
 
     /// <summary>
     /// Called when this object, or something it moved with <see cref="MoveAndSlide"/>, touches another solid object:
@@ -329,6 +356,7 @@ public sealed class GameObject
             Visible = Visible,
             CastShadow = CastShadow,
             ReceiveShadow = ReceiveShadow,
+            ReceiveDecals = ReceiveDecals,
             CastReflection = CastReflection,
             Wireframe = Wireframe,
             CullFace = CullFace,
@@ -336,7 +364,9 @@ public sealed class GameObject
             OnKeyDown = OnKeyDown,
             OnKeyHeld = OnKeyHeld,
             OnKeyUp = OnKeyUp,
-            Collision = Collision,
+            Collision = OwnCollision,
+            IsCollisionShape = IsCollisionShape,
+            KeepCollision = KeepCollision,
             OnCollision = OnCollision,
         };
         copy.Transform.Rotation = Transform.Rotation;
@@ -524,19 +554,20 @@ public sealed class GameObject
         }
     }
 
-    /// <summary>True for a puddle marker: the ground shows the water, the object itself is not drawn.</summary>
-    internal bool IsPuddle => GetScript<Scripting.Puddle>() != null;
+    /// <summary>True for a puddle or decal marker: the surfaces it touches show it, the object itself is not drawn.</summary>
+    internal bool IsPuddle => GetScript<Scripting.Puddle>() != null || GetScript<Scripting.Decal>() != null;
 
     /// <summary>Draws with the lit shader; frame uniforms (camera, lights) must already be set.</summary>
     public void Draw(Camera camera, Shader shader, bool forceWireframe = false)
     {
-        if (!Visible || !Enabled || IsDestroyed) return;
+        if (!Visible || !Enabled || IsDestroyed || HiddenShape) return;
         if (IsPuddle && !forceWireframe) return;   // the selection outline still draws
 
         var world = Transform.WorldMatrix;
         shader.SetMatrix4("uModel", world);
         shader.SetMatrix3("uNormalMatrix", NormalMatrix(world));
         shader.SetBool("uReceiveShadow", ReceiveShadow);
+        shader.SetVector2i("uDecalMask", forceWireframe ? default : DecalMask);
 
         if (CullFace)
         {
@@ -567,7 +598,7 @@ public sealed class GameObject
     /// <summary>Flat-colour draw for the basic view. Returns the next colour number.</summary>
     public int DrawBasic(Shader shader, int colorIndex)
     {
-        if (!Visible || !Enabled || IsDestroyed || IsPuddle) return colorIndex;
+        if (!Visible || !Enabled || IsDestroyed || IsPuddle || HiddenShape) return colorIndex;
         shader.SetMatrix4("uModel", Transform.WorldMatrix);
         if (CullFace) GL.Enable(EnableCap.CullFace);
         else GL.Disable(EnableCap.CullFace);
@@ -594,7 +625,7 @@ public sealed class GameObject
     /// <summary>Depth-only draw, whatever the shadow setting (also used to find what reflections may show).</summary>
     internal void DrawDepth(Shader depthShader)
     {
-        if (!Visible || !Enabled || IsDestroyed || IsPuddle) return;
+        if (!Visible || !Enabled || IsDestroyed || IsPuddle || HiddenShape) return;
         depthShader.SetMatrix4("uModel", Transform.WorldMatrix);
         var pose = Pose;
         var parts = _model.Parts;
@@ -687,7 +718,7 @@ public sealed class GameObject
     public bool Raycast(Ray ray, out float distance)
     {
         distance = float.MaxValue;
-        if (EditorOnly || !Visible || !Enabled || !Bounds.IntersectRay(ray, out _)) return false;
+        if (EditorOnly || !Visible || !Enabled || (HiddenShape && Scene is { Simulate: false }) || !Bounds.IntersectRay(ray, out _)) return false;
 
         var world = Transform.WorldMatrix;
         if (MathF.Abs(world.Determinant) < 1e-12f) return false;

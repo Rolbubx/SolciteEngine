@@ -215,6 +215,7 @@ public sealed class DebugUI : IDisposable
         g.SeparatorText("Rendering");
         g.Check("Cast shadow", obj.CastShadow, v => obj.CastShadow = v);
         g.Check("Receive shadow", obj.ReceiveShadow, v => obj.ReceiveShadow = v);
+        g.Check("Receive decals", obj.ReceiveDecals, v => obj.ReceiveDecals = v);
         g.Check("Cast Reflection", obj.CastReflection, v => obj.CastReflection = v);
         g.Check("Wireframe", obj.Wireframe, v => obj.Wireframe = v);
         g.Check("Cull face", obj.CullFace, v => obj.CullFace = v);

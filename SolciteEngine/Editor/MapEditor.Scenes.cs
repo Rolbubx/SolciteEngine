@@ -47,6 +47,7 @@ public sealed partial class MapEditor
     {
         var current = Scene;
         if (target == current) return;
+        LeaveColliderEditing();
         if (keepVolume) current.Volume.CaptureFrom(_window.Renderer.Post);
         foreach (var sound in current.Sounds) sound.Stop();
 

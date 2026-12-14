@@ -241,6 +241,19 @@ uniform vec4 uPlacedCenter[16];   // xyz = middle, w = how far up and down it re
 uniform vec4 uPlacedShape[16];    // xy = radii, zw = direction of its X axis
 uniform vec4 uPlacedLook[16];     // x = reflection, y = how ragged the shore is
 
+// Decals: images projected into the box of a Decal object (Renderer.CollectDecals fills the block)
+#define MAX_DECALS 64
+struct DecalData
+{
+    vec4 toBoxX, toBoxY, toBoxZ;   // world -> box (-0.5..0.5 inside): box = vec3(dot(toBoxX, p), dot(toBoxY, p), dot(toBoxZ, p))
+    vec4 color;                    // rgb = linear tint, a = opacity
+    vec4 maps;                     // x = colour layer, y = normal layer (-1 = none), z = normal strength, w = cos(angle limit)
+    vec4 look;                     // x = roughness, y = metallic, z = material strength, w = glow
+};
+layout(std140) uniform DecalBlock { DecalData uDecals[MAX_DECALS]; };
+uniform ivec2 uDecalMask;          // per object: bit i set = decal i touches it
+uniform sampler2DArray uDecalMaps; // every decal image, one per layer (colour layers hold sRGB values)
+
 float rainHash(vec2 p)
 {
     p = fract(p * vec2(123.34, 456.21));
@@ -486,6 +499,74 @@ void main()
     float userAlpha = 1.0;   // below 0.5 a custom shader cuts the pixel away
     //@USER_CALL@
     specColor *= userSpec;
+
+    // Decals: blended into the surface before lighting, so they take the light, shadows and reflections of what they
+    // lie on. Only the decals whose box touches this object are tried (uDecalMask), lowest order first.
+    float decalAmount = 0.0, decalRoughSum = 0.0, decalMetalSum = 0.0;
+    if (uDecalMask != ivec2(0))
+    {
+        vec3 dpdx = dFdx(fs.worldPos), dpdy = dFdy(fs.worldPos);   // outside the loop: derivatives need uniform flow
+        vec3 surface = normalize(fs.normal);
+        if (!gl_FrontFacing) surface = -surface;
+        vec4 wp = vec4(fs.worldPos, 1.0);
+        for (int word = 0; word < 2; ++word)
+        {
+            int bits = word == 0 ? uDecalMask.x : uDecalMask.y;
+            while (bits != 0)
+            {
+                int i = findLSB(bits) + word * 32;
+                bits &= bits - 1;
+                vec3 p = vec3(dot(uDecals[i].toBoxX, wp), dot(uDecals[i].toBoxY, wp), dot(uDecals[i].toBoxZ, wp));
+                if (any(greaterThan(abs(p), vec3(0.5)))) continue;
+
+                // Fade on surfaces turned away from the projection, and towards the top and bottom of the box
+                vec4 maps = uDecals[i].maps;
+                float facing = dot(surface, normalize(uDecals[i].toBoxY.xyz));
+                float fade = smoothstep(maps.w, min(maps.w + 0.15, 1.0001), facing) * (1.0 - smoothstep(0.4, 0.5, abs(p.y)));
+                if (fade <= 0.0) continue;
+
+                // Width along the box's X, height along its -Z; mip level from the world position's own derivatives
+                vec2 uv = vec2(p.x + 0.5, 0.5 - p.z);
+                vec2 gx = vec2(dot(uDecals[i].toBoxX.xyz, dpdx), -dot(uDecals[i].toBoxZ.xyz, dpdx));
+                vec2 gy = vec2(dot(uDecals[i].toBoxX.xyz, dpdy), -dot(uDecals[i].toBoxZ.xyz, dpdy));
+                vec4 c;
+                if (maps.x >= 0.0)
+                {
+                    c = textureGrad(uDecalMaps, vec3(uv, maps.x), gx, gy);
+                    c.rgb = pow(c.rgb, vec3(2.2));   // colour layers hold sRGB values
+                }
+                else
+                {
+                    vec2 edge = smoothstep(vec2(0.0), vec2(0.04), min(uv, 1.0 - uv));   // no image: a soft-edged rectangle
+                    c = vec4(1.0, 1.0, 1.0, edge.x * edge.y);
+                }
+                float mask = c.a * fade;
+                if (mask <= 0.002) continue;
+
+                vec4 tint = uDecals[i].color;
+                float cover = clamp(mask * tint.a, 0.0, 1.0);
+                albedo = mix(albedo, c.rgb * tint.rgb, cover);
+                userEmission += c.rgb * tint.rgb * uDecals[i].look.w * cover;
+
+                if (maps.y >= 0.0 && maps.z > 0.0)
+                {
+                    // The decal's relief, in a frame lying on the surface with its X along the image's width
+                    vec3 tn = textureGrad(uDecalMaps, vec3(uv, maps.y), gx, gy).rgb * 2.0 - 1.0;
+                    tn = vec3(tn.xy * maps.z, tn.z);
+                    vec3 t = uDecals[i].toBoxX.xyz - n * dot(n, uDecals[i].toBoxX.xyz);
+                    if (dot(t, t) < 1e-10) t = cross(uDecals[i].toBoxZ.xyz, n);
+                    t = normalize(t);
+                    n = normalize(mix(n, normalize(mat3(t, cross(n, t), n) * tn), mask));
+                }
+
+                float m = clamp(mask * uDecals[i].look.z, 0.0, 1.0);
+                decalRoughSum = decalRoughSum * (1.0 - m) + uDecals[i].look.x * m;
+                decalMetalSum = decalMetalSum * (1.0 - m) + uDecals[i].look.y * m;
+                decalAmount = decalAmount * (1.0 - m) + m;
+            }
+        }
+    }
+
     if (uDebugView == 6) { albedo = vec3(0.5); specColor = vec3(0.0); userEmission = vec3(0.0); }
     float debugShadow = 0.0;
 
@@ -569,6 +650,12 @@ void main()
     vec4 mr = uHasMR ? texture(uMRMap, fs.uv) : vec4(1.0);
     float metallic = uDebugView == 6 ? 0.0 : clamp(uMetallic * mr.b, 0.0, 1.0);
     float rough = clamp(uRoughness * mr.g, 0.0, 1.0);
+    if (decalAmount > 0.0 && uDebugView != 6)
+    {
+        // The decals' own material over the surface's (before rain makes it glossier)
+        rough = mix(rough, decalRoughSum / decalAmount, decalAmount);
+        metallic = mix(metallic, decalMetalSum / decalAmount, decalAmount);
+    }
     rough *= sqrt((userShin + 2.0) / (shin + 2.0));   // wet surfaces get glossier
     rough = clamp(rough, 0.03, 1.0);
     float occlusion = uHasAO ? texture(uAoMap, fs.uv).r : 1.0;

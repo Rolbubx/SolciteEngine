@@ -25,7 +25,7 @@ internal sealed class CollabSync
     }
 
     private static readonly HashSet<string> SlowObjectKeys = new()
-        { "castShadow", "receiveShadow", "castReflection", "wireframe", "cullFace", "collision", "prefab", "mat", "tex", "shader", "scripts" };
+        { "castShadow", "receiveShadow", "receiveDecals", "castReflection", "wireframe", "cullFace", "collision", "prefab", "mat", "tex", "shader", "scripts" };
 
 
     public const string EnvId = "env";
@@ -440,6 +440,7 @@ internal sealed class CollabSync
 
                 d["castShadow"] = o.CastShadow;
                 d["receiveShadow"] = o.ReceiveShadow;
+                d["receiveDecals"] = o.ReceiveDecals;
                 d["castReflection"] = o.CastReflection;
                 d["wireframe"] = o.Wireframe;
                 d["cullFace"] = o.CullFace;
@@ -528,6 +529,7 @@ internal sealed class CollabSync
             case "scale": o.Scale = Vec3(node); break;
             case "castShadow": o.CastShadow = Bool(node); break;
             case "receiveShadow": o.ReceiveShadow = Bool(node); break;
+            case "receiveDecals": o.ReceiveDecals = Bool(node); break;
             case "castReflection": o.CastReflection = Bool(node); break;
             case "wireframe": o.Wireframe = Bool(node); break;
             case "cullFace": o.CullFace = Bool(node); break;

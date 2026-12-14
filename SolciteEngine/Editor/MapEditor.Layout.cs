@@ -301,6 +301,8 @@ public sealed partial class MapEditor
         bool lightMode = Settings.LightMode;
         if (g.Checkbox("Light mode", ref lightMode)) Settings.LightMode = lightMode;
 
+        DrawCollisionSetting();
+
         g.SeparatorText("Snapping");
         g.Drag("Move step", Settings.MoveSnap, 0.05f, v => { Settings.MoveSnap = v; ApplySnapSettings(); }, 0.01f, 100f);
         g.Drag("Rotate step", Settings.RotateSnap, 0.5f, v => { Settings.RotateSnap = v; ApplySnapSettings(); }, 1f, 180f);
@@ -579,10 +581,18 @@ public sealed partial class MapEditor
         if (g.MenuItem("Reflection probe", icon: IconKind.Sphere)) AddReflectionProbe();
         if (g.MenuItem("Water (lake)", icon: IconKind.Water)) AddWater();
         if (g.MenuItem("Puddle##world", icon: IconKind.Water)) Spawn(Primitives.First(i => i.Kind == "puddle"), front);
+        if (g.MenuItem("Decal##world", icon: IconKind.Image))
+        {
+            // On whatever the camera looks at (a decal in mid-air shows nothing), else 6 m ahead
+            var camera = _window.Camera;
+            var spot = Scene.Raycast(camera.Position, camera.Front, out float hit) != null && hit < 200f
+                ? camera.Position + camera.Front * hit : front;
+            Spawn(Primitives.First(i => i.Kind == "decal"), spot);
+        }
         if (g.MenuItem("Terrain", "T", icon: IconKind.Terrain))
         {
             // One terrain per scene: create it if there is none, otherwise pick it up for sculpting.
-            if (Scene.Terrains.FirstOrDefault() is { } existing)
+            if (Scene.Terrains.FirstOrDefault(t => !t.Object.IsCollisionShape) is { } existing)
             {
                 Selected = existing.Object;
                 Tool = EditorTool.Terrain;
@@ -619,6 +629,11 @@ public sealed partial class MapEditor
         if (UiMode)
         {
             DrawUiProperties();
+            return;
+        }
+        if (_editingColliders && !Playing)
+        {
+            DrawColliderPanel();
             return;
         }
         if (Tool == EditorTool.Terrain && !Playing)
@@ -798,7 +813,9 @@ public sealed partial class MapEditor
         DrawPrefabSection(obj);
 
         g.SeparatorText("Collision");
-        g.Choose("Mode", obj.Collision, v => obj.Collision = v);
+        g.Choose("Mode", obj.OwnCollision, v => obj.Collision = v);
+        if (Scene.CustomCollisions && !obj.IsCollisionShape)
+            g.Check("Keep with your collisions", obj.KeepCollision, v => obj.KeepCollision = v);
         if (obj.Model.SourcePath != null) g.TextDim($"Imported from {Path.GetFileName(obj.Model.SourcePath)}");
 
         g.SeparatorText("Scripts");

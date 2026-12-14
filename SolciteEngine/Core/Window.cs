@@ -454,9 +454,15 @@ public sealed class Window : GameWindow
         Renderer.Highlight = selected != null && Scene.Terrains.All(t => t.Object != selected) ? selected : null;
         Renderer.Render(Scene, Camera);
         Renderer.ReportFrameTime(dt);
+        if (_captures.Count > 0) TakeCaptures(ui: false);   // the 3D view alone, before the UI is drawn over it
 
         Ui.End();
         if (ScreenshotPath != null && _maxFrames > 0 && _frameCount + 1 >= _maxFrames) SaveScreenshot(ScreenshotPath);
+        if (_captures.Count > 0)
+        {
+            TakeCaptures(ui: true);
+            CountCaptureFrame();
+        }
         SwapBuffers();
 
 #if DEBUG
@@ -487,23 +493,108 @@ public sealed class Window : GameWindow
     /// <summary>Writes what is in the back buffer (the finished frame) to a PNG file.</summary>
     private void SaveScreenshot(string file)
     {
-        int width = FramebufferSize.X, height = FramebufferSize.Y;
+        var png = ReadPng(0, 0, FramebufferSize.X, FramebufferSize.Y, maxWidth: 0, out _, out _);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        File.WriteAllBytes(file, png);
+        Log.Info($"Screenshot saved to {Path.GetFullPath(file)}.");
+    }
+
+    /// <summary>
+    /// A rectangle of the back buffer (GL coordinates: x, y from the bottom left) as PNG bytes, scaled down to at most
+    /// <paramref name="maxWidth"/> pixels wide (0 = full size). <paramref name="outWidth"/>/<paramref name="outHeight"/> give the image's size.
+    /// </summary>
+    private static byte[] ReadPng(int x, int y, int width, int height, int maxWidth, out int outWidth, out int outHeight)
+    {
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
         var pixels = new byte[width * height * 4];
         GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, 0);
         GL.ReadBuffer(ReadBufferMode.Back);
         GL.PixelStore(PixelStoreParameter.PackAlignment, 1);
-        GL.ReadPixels(0, 0, width, height, PixelFormat.Rgba, PixelType.UnsignedByte, pixels);
+        GL.ReadPixels(x, y, width, height, PixelFormat.Rgba, PixelType.UnsignedByte, pixels);
 
         using var bitmap = new SkiaSharp.SKBitmap(width, height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Opaque);
         var target = bitmap.GetPixelSpan();
         int row = width * 4;
-        for (int y = 0; y < height; y++)   // GL rows go bottom-up
-            pixels.AsSpan((height - 1 - y) * row, row).CopyTo(target.Slice(y * row, row));
+        for (int r = 0; r < height; r++)   // GL rows go bottom-up
+            pixels.AsSpan((height - 1 - r) * row, row).CopyTo(target.Slice(r * row, row));
 
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
-        using var stream = File.Create(file);
-        bitmap.Encode(stream, SkiaSharp.SKEncodedImageFormat.Png, 100);
-        Log.Info($"Screenshot saved to {Path.GetFullPath(file)}.");
+        var image = bitmap;
+        SkiaSharp.SKBitmap? scaled = null;
+        if (maxWidth > 0 && width > maxWidth)
+        {
+            var info = new SkiaSharp.SKImageInfo(maxWidth, Math.Max(1, (int)MathF.Round(height * (maxWidth / (float)width))),
+                SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Opaque);
+            scaled = bitmap.Resize(info, new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear, SkiaSharp.SKMipmapMode.Linear));
+            if (scaled != null) image = scaled;
+        }
+        try
+        {
+            outWidth = image.Width;
+            outHeight = image.Height;
+            using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            return data.ToArray();
+        }
+        finally
+        {
+            scaled?.Dispose();
+        }
+    }
+
+    // ---- captures for the MCP screenshot tool --------------------------------------------------------
+
+    /// <summary>A finished capture: the PNG and its size in pixels.</summary>
+    internal readonly record struct Capture(byte[] Png, int Width, int Height);
+
+    private sealed class CaptureRequest
+    {
+        public bool IncludeUi;
+        public int FramesLeft;
+        public int MaxWidth;
+        public TaskCompletionSource<Capture> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private readonly List<CaptureRequest> _captures = new();
+
+    /// <summary>
+    /// Captures a coming frame once <paramref name="afterFrames"/> more have been drawn (1 = the next one): only the 3D
+    /// view (what the renderer drew, before any panel, gizmo hint or game UI is drawn over it), or with
+    /// <paramref name="includeUi"/> the whole window as it is shown. Main thread only.
+    /// </summary>
+    internal Task<Capture> CaptureAsync(bool includeUi, int afterFrames, int maxWidth)
+    {
+        var request = new CaptureRequest { IncludeUi = includeUi, FramesLeft = Math.Max(1, afterFrames), MaxWidth = maxWidth };
+        _captures.Add(request);
+        return request.Done.Task;
+    }
+
+    /// <summary>Takes the captures due now: <paramref name="ui"/> false right after the 3D view is drawn, true once the UI is.</summary>
+    private void TakeCaptures(bool ui)
+    {
+        for (int i = _captures.Count - 1; i >= 0; i--)
+        {
+            var request = _captures[i];
+            if (request.IncludeUi != ui || request.FramesLeft > 1) continue;
+            _captures.RemoveAt(i);
+            try
+            {
+                var fb = FramebufferSize;
+                byte[] png = ui
+                    ? ReadPng(0, 0, fb.X, fb.Y, request.MaxWidth, out int w, out int h)
+                    : ReadPng(Renderer.OutputOffset.X, Renderer.OutputOffset.Y, _renderSize.X, _renderSize.Y, request.MaxWidth, out w, out h);
+                request.Done.TrySetResult(new Capture(png, w, h));
+            }
+            catch (Exception e)
+            {
+                request.Done.TrySetException(e);
+            }
+        }
+    }
+
+    /// <summary>One more frame drawn: the captures still waiting come a frame closer.</summary>
+    private void CountCaptureFrame()
+    {
+        foreach (var request in _captures) request.FramesLeft--;
     }
 
     /// <summary>Makes the renderer draw into <see cref="Viewport"/> (a part of the window while the editor panels surround it).</summary>

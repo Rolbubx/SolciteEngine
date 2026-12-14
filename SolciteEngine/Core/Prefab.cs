@@ -107,6 +107,7 @@ public static class Prefab
             Visible = data.Visible,
             CastShadow = data.CastShadow,
             ReceiveShadow = data.ReceiveShadow,
+            ReceiveDecals = data.ReceiveDecals,
             CastReflection = data.CastReflection,
             Wireframe = data.Wireframe,
             CullFace = data.CullFace,
@@ -259,6 +260,7 @@ public sealed class PrefabObject
     public bool Visible { get; set; } = true;
     public bool CastShadow { get; set; } = true;
     public bool ReceiveShadow { get; set; } = true;
+    public bool ReceiveDecals { get; set; } = true;
     public bool CastReflection { get; set; }
     public bool Wireframe { get; set; }
     public bool CullFace { get; set; } = true;

@@ -98,10 +98,11 @@ public sealed class PrefabLibrary
             Visible = obj.Visible,
             CastShadow = obj.CastShadow,
             ReceiveShadow = obj.ReceiveShadow,
+            ReceiveDecals = obj.ReceiveDecals,
             CastReflection = obj.CastReflection,
             Wireframe = obj.Wireframe,
             CullFace = obj.CullFace,
-            Collision = obj.Collision.ToString(),
+            Collision = obj.OwnCollision.ToString(),
             Position = root ? null : Prefab.ToArray(obj.Position),
             Rotation = obj.EulerAngles == Vector3.Zero ? null : Prefab.ToArray(obj.EulerAngles),
             Scale = obj.Scale == Vector3.One ? null : Prefab.ToArray(obj.Scale),
@@ -135,6 +136,20 @@ public sealed class PrefabLibrary
             foreach (var parameter in ParameterAccess.Describe(script))
                 if (scriptDefaults == null || !Equals(parameter.Value, ParameterAccess.Get(scriptDefaults, parameter.Name)))
                     (entry.Values ??= new())[parameter.Name] = Prefab.ToJson(parameter.Value);
+            if (script is Scripting.Decal decal)
+            {
+                // The decal's images go into the prefab's own folder, like a texture's
+                foreach (var (name, path) in new[] { (nameof(decal.Texture), decal.Texture), (nameof(decal.NormalMap), decal.NormalMap) })
+                {
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    if (AssetPath(path.Trim(), "Textures") is { } shipped) (entry.Values ??= new())[name] = Prefab.ToJson(shipped);
+                    else
+                    {
+                        entry.Values?.Remove(name);
+                        warnings.Add($"'{obj.Name}': decal image '{path}' not found, so the prefab leaves it out.");
+                    }
+                }
+            }
             (data.Scripts ??= new()).Add(entry);
         }
 

@@ -77,6 +77,12 @@ public sealed class Scene : IDisposable
     /// </summary>
     public bool Simulate { get; set; } = true;
 
+    /// <summary>"Use your collisions": only objects with <see cref="GameObject.IsCollisionShape"/> (and moving bodies) are solid.</summary>
+    public bool CustomCollisions { get; set; }
+
+    /// <summary>Draws the collision shapes (the editor's collision mode); they are invisible otherwise.</summary>
+    public bool ShowCollisionShapes { get; set; }
+
     // ---- physics ---------------------------------------------------------------------------------
 
     /// <summary>Gravity for every <see cref="Scripting.Rigidbody"/> in m/s² (default: 9.81 down).</summary>

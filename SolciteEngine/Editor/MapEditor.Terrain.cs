@@ -142,8 +142,10 @@ public sealed partial class MapEditor
         _strokeTerrain = null;
     }
 
-    private Terrain? ActiveTerrain() =>
-        Scene.Terrains.FirstOrDefault(t => t.Object == Selected) ?? Scene.Terrains.FirstOrDefault();
+    private Terrain? ActiveTerrain() => _editingColliders
+        ? CollisionPlane
+        : Scene.Terrains.FirstOrDefault(t => t.Object == Selected && !t.Object.IsCollisionShape) ??
+          Scene.Terrains.FirstOrDefault(t => !t.Object.IsCollisionShape);
 
     // ---- panel -----------------------------------------------------------------------------------
 
@@ -270,7 +272,7 @@ public sealed partial class MapEditor
     /// <summary>A new flat terrain (replacing the scene's old one), selected and ready for the brush.</summary>
     private void CreateTerrain()
     {
-        foreach (var old in Scene.Terrains.ToList())
+        foreach (var old in Scene.Terrains.Where(t => !t.Object.IsCollisionShape).ToList())
         {
             Scene.Remove(old);
             old.Dispose();
