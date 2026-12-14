@@ -49,14 +49,40 @@ public sealed class GameBuilder
         return Platforms.Any(p => p.Rid == rid) ? rid : "linux-x64";
     }
 
-    /// <summary>The <c>dotnet</c> that runs the editor (when started with it), else the one on the PATH.</summary>
-    public static string DotnetHost() => Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host) ? host : "dotnet";
+    /// <summary>The <c>dotnet</c> shipped beside the editor (sdk/), or null when this copy of the editor has none.</summary>
+    public static string? BundledDotnet()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "sdk", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>The NuGet packages shipped beside the editor (packages/): restoring the game then needs no internet.</summary>
+    public static string? BundledPackages()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "packages");
+        return Directory.Exists(path) ? path : null;
+    }
+
+    /// <summary>The <c>dotnet</c> that builds the game: the one shipped with the editor, else DOTNET_HOST_PATH, else the one on the PATH.</summary>
+    public static string DotnetHost() =>
+        BundledDotnet()
+        ?? (Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host) ? host : "dotnet");
 
     /// <summary>The command that builds the generated game for <paramref name="rid"/> into <paramref name="output"/>.</summary>
     public static ProcessStartInfo PublishCommand(string projectFile, string rid, string output)
     {
-        var info = new ProcessStartInfo(DotnetHost()) { WorkingDirectory = Path.GetDirectoryName(projectFile)! };
+        string? bundled = BundledDotnet();
+        var info = new ProcessStartInfo(bundled ?? DotnetHost()) { WorkingDirectory = Path.GetDirectoryName(projectFile)! };
         foreach (var arg in new[] { "publish", projectFile, "-c", "Release", "-r", rid, "-o", output, "--nologo", "-v", "minimal" }) info.ArgumentList.Add(arg);
+        if (bundled != null)
+        {
+            // The shipped SDK only: its own runtime, its own packages, and nothing from a .NET install on the machine
+            info.Environment["DOTNET_ROOT"] = Path.GetDirectoryName(bundled)!;
+            info.Environment["DOTNET_MULTILEVEL_LOOKUP"] = "0";
+            info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            info.Environment["DOTNET_NOLOGO"] = "1";
+            if (BundledPackages() is { } packages) info.Environment["NUGET_PACKAGES"] = packages;
+        }
         return info;
     }
 
@@ -92,7 +118,9 @@ public sealed class GameBuilder
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException)
         {
             Add($"Cannot start '{command.FileName}': {e.Message}");
-            Hint = "Building needs the .NET 8 SDK (dotnet) installed and on the PATH: https://dotnet.microsoft.com/download";
+            Hint = BundledDotnet() != null
+                ? "The .NET SDK that comes with the editor (its sdk folder) could not start: reinstall SolciteEngine."
+                : "Building needs the .NET 8 SDK (dotnet) installed and on the PATH: https://dotnet.microsoft.com/download";
             State = BuildState.Failed;
             return false;
         }

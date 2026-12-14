@@ -18,13 +18,6 @@
         <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallInitialize" />
         <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-        <!-- The editor is framework-dependent: it needs the .NET runtime (8 or newer) -->
-        <Property Id="DOTNETRUNTIME">
-            <DirectorySearch Id="DotnetRuntimes" Path="[ProgramFiles64Folder]dotnet\shared\Microsoft.NETCore.App" Depth="0" />
-        </Property>
-        <Launch Condition="Installed OR DOTNETRUNTIME"
-                Message="SolciteEngine needs the .NET 8 runtime (or newer). Install it from https://dotnet.microsoft.com/download/dotnet/8.0, then run this installer again." />
-
         <Property Id="ARPURLINFOABOUT" Value="https://github.com/Rolbubx/test" />
         <Property Id="ARPHELPLINK" Value="https://github.com/Rolbubx/test" />
 

@@ -138,9 +138,14 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Version: $v"
 
-      # The editor: needs the .NET 8 runtime (or SDK) on the machine.
+      # The editor: self-contained, so it starts without .NET installed.
       - name: Publish the editor
-        run: dotnet publish SolciteEngine/SolciteEngine.csproj -c Editor -r ${{ matrix.rid }} --self-contained false -p:Version=${{ steps.version.outputs.version }} -o out/editor
+        run: dotnet publish SolciteEngine/SolciteEngine.csproj -c Editor -r ${{ matrix.rid }} --self-contained true -p:Version=${{ steps.version.outputs.version }} -o out/editor
+
+      # The .NET SDK and every NuGet package a game needs, so the Build button works with nothing installed.
+      - name: Bundle the SDK and the packages
+        shell: bash
+        run: bash scripts/bundle-sdk.sh ${{ matrix.rid }} out/editor
 
       - name: Check that the editor ships no game
         shell: bash

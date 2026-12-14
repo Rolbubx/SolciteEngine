@@ -12,7 +12,11 @@ if (-not $Version) { $Version = ([xml](Get-Content $csproj)).Project.PropertyGro
 $editor = Join-Path $root "out\editor"
 if (Test-Path $editor) { Remove-Item $editor -Recurse -Force }
 
-dotnet publish $csproj -c Editor -r win-x64 --self-contained false "-p:Version=$Version" -o $editor
+dotnet publish $csproj -c Editor -r win-x64 --self-contained true "-p:Version=$Version" -o $editor
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# The .NET SDK and the NuGet packages go with the editor (needs bash: Git Bash comes with Git for Windows)
+bash (Join-Path $root "scripts\bundle-sdk.sh") win-x64 $editor
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 dotnet build (Join-Path $PSScriptRoot "SolciteEngine.Installer.wixproj") -c Release "-p:EditorDir=$editor" "-p:ProductVersion=$Version"
