@@ -869,18 +869,28 @@ scene.Skybox = new Skybox(new PhysicalSky { MieCoefficient = 0.03f });
 scene.Skybox = new Skybox(new PhysicalSky { Clouds = new CloudLayer { Coverage = 0.55f, WindSpeed = 15f } });
 ```
 
-`CloudLayer` ray-marches a slab of 3D noise (Perlin-Worley shape plus Worley erosion, generated at startup in about
-0.3 s) with Beer-Lambert absorption, a silver lining towards the sun, self-shadowing, sky ambient on the shaded sides,
-atmospheric haze with distance and wind drift. The sun's colour and the time of day tint the clouds automatically.
+`CloudLayer` ray-marches a layer of 3D noise that follows the earth's curvature (it bends down to the horizon instead
+of being a flat ceiling). The shape is a 128³ Perlin-Worley noise eroded by a 64³ Worley detail noise, with a 256²
+weather map for coverage and cloud type, all generated at startup (a few seconds, once per `Seed`). Lighting: Beer-Lambert
+absorption, multiple-scattering octaves (thick clouds stay bright inside), a dual-lobe phase function (silver lining
+towards the sun), the "powder" darkening of edges seen away from the sun, self-shadowing, sky light on the tops and light
+bounced from the ground on the bases, and haze with distance. The sun's colour and the time of day tint them.
+The same cloud field (`Shaders/cloud_field.glsl`) casts the shadows on the ground, the volumetric fog's shade and the
+sun's shafts.
 
 - Shape: `Coverage`, `Density`, `Altitude` and `Thickness` (metres), `ShapeSize`, `DetailTiling`, `DetailStrength`, `Seed`.
-- Randomness: a seeded weather noise map makes some areas clear, others overcast, with small puffs next to tall towers
+- Cloud type: `CloudType`, 0 = flat stratus sheet, 0.5 = stratocumulus, 1 = towering cumulus (0.75 default).
+- Randomness: a seeded weather map makes some areas clear, others overcast, mixes flat sheets with tall towers
   (`Variation`, 0 = uniform, 0.6 default; `WeatherSize`, metres per weather pattern). The shapes also slowly boil and
   change over time (`Evolution`, 0 = frozen). Change `Seed` for a different sky.
 - Motion: `WindDirection`, `WindSpeed`. Light: `SunIntensity`, `AmbientIntensity`, `Anisotropy`, `Tint`, `Haze`.
-- Quality: `Steps` (default 32), `LightSteps` (5), `MaxDistance`. `Enabled = false` hides them.
-- Limits: a flat slab (no planet curvature, so none below the horizon), no cloud shadows on the ground, and sampling
-  noise is hidden only by blur and dithering (there is no temporal accumulation).
+- Quality: `Steps` (32, looking straight up), `MaxSteps` (96, for long grazing rays near the horizon), `LightSteps` (6),
+  `MaxDistance` (100 km). `HalfResolution` (on) marches the main view's clouds at half resolution with a new jitter every
+  frame and blends the frames together, reprojected as the camera turns (`TemporalBlend`, weight of the new frame,
+  0.12): about four times cheaper and free of grain. Water mirrors and reflection probes march their own, smaller images.
+  `Enabled = false` hides them.
+- Limits: the layer cannot be seen from above (the camera stays below the cloud tops), and very fast camera turns can
+  leave a frame or two of softer clouds while the accumulation catches up.
 
 ## Water
 

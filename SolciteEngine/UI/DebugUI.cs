@@ -487,6 +487,7 @@ public sealed class DebugUI : IDisposable
                     g.Slider("Shadow strength", clouds.ShadowStrength, 0f, 1f, v => clouds.ShadowStrength = v);
                     g.Slider("Wind speed", clouds.WindSpeed, 0f, 200f, v => clouds.WindSpeed = v, "0");
                     g.Slider("Edge detail", clouds.DetailStrength, 0f, 0.95f, v => clouds.DetailStrength = v);
+                    g.Slider("Cloud type", clouds.CloudType, 0f, 1f, v => clouds.CloudType = v);
                     g.Slider("Variation", clouds.Variation, 0f, 1f, v => clouds.Variation = v);
                     g.Slider("Evolution", clouds.Evolution, 0f, 10f, v => clouds.Evolution = v, "0.0");
                     g.Slider("Weather size (m)", clouds.WeatherSize, 2000f, 150000f, v => clouds.WeatherSize = v, "0");
@@ -494,6 +495,7 @@ public sealed class DebugUI : IDisposable
                     if (g.DragInt("Seed", ref seed)) clouds.Seed = seed;
                     g.Slider("Sun light", clouds.SunIntensity, 0f, 6f, v => clouds.SunIntensity = v);
                     g.Slider("Ambient light", clouds.AmbientIntensity, 0f, 4f, v => clouds.AmbientIntensity = v);
+                    g.Check("Half resolution (temporal)", clouds.HalfResolution, v => clouds.HalfResolution = v);
                     g.PopId();
                 }
             }

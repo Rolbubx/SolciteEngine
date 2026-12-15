@@ -190,7 +190,7 @@ public sealed class ShaderLibrary : IDisposable
                 if (shader.IsSky)
                 {
                     string skyVert = System.IO.File.ReadAllText(Path.Combine(_engineDirectory, "sky.vert"));
-                    string skyFrag = GenerateSky(shader, System.IO.File.ReadAllText(Path.Combine(_engineDirectory, "sky.frag")));
+                    string skyFrag = GenerateSky(shader, Shader.ReadSource(Path.Combine(_engineDirectory, "sky.frag")));
                     shader.Program = Shader.FromSource("sky:" + name, skyVert, skyFrag);
                     Log.Info($"Sky shader '{name}' compiled.");
                 }
@@ -203,7 +203,7 @@ public sealed class ShaderLibrary : IDisposable
                 else
                 {
                     string vert = GenerateVertex(shader, System.IO.File.ReadAllText(Path.Combine(_engineDirectory, "lit.vert")));
-                    string frag = Generate(shader, System.IO.File.ReadAllText(Path.Combine(_engineDirectory, "lit.frag")));
+                    string frag = Generate(shader, Shader.ReadSource(Path.Combine(_engineDirectory, "lit.frag")));
                     shader.Program = Shader.FromSource("custom:" + name, vert, frag);
                     Log.Info($"Custom shader '{name}' compiled.");
                 }

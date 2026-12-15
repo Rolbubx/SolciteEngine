@@ -147,11 +147,20 @@ public sealed class Renderer : IDisposable
         Shadow = new ShadowMap(4096);
         Post = new PostProcess(shaderDirectory) { ExtraEffects = ScreenPasses };
         _occlusion = new OcclusionCuller(shaderDirectory);
+        _cloudPass = new CloudPass(shaderDirectory);
 
         _width = Math.Max(1, width);
         _height = Math.Max(1, height);
         CreateSceneBuffers(requestedSamples: 4);
     }
+
+    /// <summary>The half-resolution, temporally accumulated clouds of the main view (CloudLayer.HalfResolution).</summary>
+    private readonly CloudPass _cloudPass;
+
+    /// <summary>The scene's clouds, when the main view gets them from the half-resolution cloud pass this frame.</summary>
+    private CloudLayer? PassClouds(Scene scene) =>
+        SkyboxEnabled && scene.Skybox?.ActivePhysical is { Clouds: { Enabled: true, HalfResolution: true } clouds } &&
+        scene.Skybox.CustomShader is not { Enabled: true } && scene.Storm < 0.6f ? clouds : null;
 
     private static Shader Load(string directory, string name) =>
         new(Path.Combine(directory, name + ".vert"), Path.Combine(directory, name + ".frag"));
@@ -262,6 +271,11 @@ public sealed class Renderer : IDisposable
             camera.Jitter = new Vector2(2f * pixels.X / _width, 2f * pixels.Y / _height);
         }
 
+        // The clouds of the main view: marched at half resolution and accumulated over frames, before the scene
+        var passClouds = PassClouds(scene);
+        if (passClouds != null)
+            _cloudPass.Render(scene.Skybox!.ActivePhysical!, passClouds, camera, scene.Sun, _width, _height);
+
         var clear = MathUtil.ToLinear(ClearColor);
         _sceneBuffer.Bind();
         GL.ClearColor(clear.X, clear.Y, clear.Z, 1f);
@@ -308,7 +322,13 @@ public sealed class Renderer : IDisposable
             var skyProgram = SkyProgram(scene, camera.Position);
             SetFogUniforms(skyProgram, scene);
             SetSeaUniforms(scene, camera, skyProgram);
+            if (passClouds != null)
+            {
+                passClouds.BufferTexture = _cloudPass.Texture;
+                passClouds.BufferScreen = new Vector2(_width, _height);
+            }
             scene.Skybox.Draw(camera, skyProgram, scene.Sun);
+            if (passClouds != null) passClouds.BufferTexture = 0;   // mirrors and probes march their own clouds
             SetPolygonMode(Wireframe);
             Lit.Use();
         }
@@ -1133,6 +1153,7 @@ public sealed class Renderer : IDisposable
     public void Dispose()
     {
         _occlusion.Dispose();
+        _cloudPass.Dispose();
         foreach (var shader in Shaders) shader.Dispose();
         Custom.Dispose();
         Post.Dispose();

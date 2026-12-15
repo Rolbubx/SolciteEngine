@@ -28,27 +28,13 @@ uniform float uMieG;
 uniform vec3 uGroundAlbedo;
 uniform bool uStars;
 
-// volumetric clouds (world units: metres)
+// volumetric clouds (world units: metres): the field and the ray march are in cloud_field.glsl and cloud_march.glsl
 uniform bool uClouds;
-uniform sampler3D uCloudShape;
-uniform sampler3D uCloudDetail;
 uniform vec3 uCameraPos;
-uniform float uCloudStorm;        // 0..1: a uniform storm sheet fills the gaps
-uniform float uCloudMin;
-uniform float uCloudMax;
-uniform float uCloudCoverage;
-uniform float uCloudDensity;
-uniform float uCloudShapeScale;     // 1 / metres per noise tile
-uniform float uCloudDetailTiling;
-uniform float uCloudDetailStrength;
-uniform vec3 uCloudOffset;          // wind drift
-uniform int uCloudSteps;
-uniform int uCloudLightSteps;
-uniform vec3 uCloudSunColor;
-uniform vec3 uCloudAmbient;
-uniform float uCloudAnisotropy;
-uniform float uCloudMaxDistance;
-uniform float uCloudHaze;
+uniform bool uCloudBuffered;       // the main view: the clouds were marched by the half-resolution cloud pass
+uniform sampler2D uCloudBuffer;    // its result: scattered light (rgb) and transmittance (a), per screen pixel
+uniform vec2 uCloudBufferScreen;   // size in pixels of the target the sky is drawn into
+uniform float uCloudFrameNoise;    // 0..1, changes every frame (jitter of the inline march, smoothed by TAA)
 
 const int VIEW_STEPS = 16;
 const int LIGHT_STEPS = 8;
@@ -86,147 +72,27 @@ vec3 starField(vec3 dir)
 }
 
 // ---- volumetric clouds ----------------------------------------------------------------------------
-// A flat slab of 3D-noise density ray-marched with Beer-Lambert absorption, a dual-lobe Henyey-Greenstein
-// phase function (silver lining), self-shadowing towards the sun and sky ambient on the shaded sides.
+// A layer of 3D-noise density that follows the earth's curvature, ray-marched with Beer-Lambert absorption,
+// multiple-scattering octaves, a dual-lobe phase function (silver lining), self-shadowing and sky/ground ambient.
 
-const float CLOUD_SIGMA = 0.006;   // extinction per metre at density 1
-
-float remapRange(float v, float a, float b, float c, float d)
-{
-    return c + (v - a) / (b - a) * (d - c);
-}
-
-float henyeyGreenstein(float cosTheta, float g)
-{
-    float g2 = g * g;
-    return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5));
-}
+#include "cloud_field.glsl"
+#include "cloud_march.glsl"
 
 float interleavedGradientNoise(vec2 p)
 {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
-// 0..1 cloud density at a world position (metres); lod picks the noise mip level
-// ---- random cloud weather (CloudLayer.Variation, Evolution, WeatherSize, Seed) -----------------------
-uniform sampler2D uCloudWeather;   // periodic noise (alpha), generated from the cloud seed
-uniform float uCloudTime;          // seconds
-uniform float uCloudEvolution;     // how fast the weather and the shapes change by themselves
-uniform float uCloudWeatherScale;  // 1 / metres of the weather pattern
-uniform float uCloudVariation;     // 0..1: how much cover and height change from place to place
-
-// 0..1: how much cloud the weather wants here. Two drifting copies of the noise: it never repeats and slowly changes.
-float cloudWeather(vec2 xz)
-{
-    vec2 uv = xz * uCloudWeatherScale;
-    float t = uCloudTime * uCloudEvolution * 0.0004;
-    float a = texture(uCloudWeather, uv + vec2(t, t * 0.6)).a;
-    float b = texture(uCloudWeather, uv * 1.73 + vec2(-t * 0.8, t * 1.1) + 0.37).a;
-    return clamp(a * 0.65 + b * 0.35, 0.0, 1.0);
-}
-
-// The cloud shapes billow and change: the 3D noise is read at a slowly moving height.
-vec3 cloudEvolve() { return vec3(0.0, uCloudTime * uCloudEvolution * 0.0015, 0.0); }
-
-float cloudDensity(vec3 p, float lod, bool detail)
-{
-    float h = (p.y - uCloudMin) / (uCloudMax - uCloudMin);
-    if (h <= 0.0 || h >= 1.0) return 0.0;
-
-    // Rounded cumulus profile: flat-ish base, billowing top
-    // Random weather: how much cloud here, and how tall it grows (towers where it is thick, flat where thin).
-    float weather = cloudWeather(p.xz + uCloudOffset.xz);
-    float top = mix(1.0, 0.35 + 0.65 * weather, uCloudVariation);
-    float profile = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(top * 0.55, top, h));
-    float overcast = uCloudStorm * profile * 0.75;   // storm: an unbroken sheet
-
-    vec3 q = (p + uCloudOffset) * uCloudShapeScale;
-    vec4 n = textureLod(uCloudShape, q + cloudEvolve(), lod);
-    float worleyFbm = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
-    // The Perlin-Worley channel only spans ~0.35..1, so stretch it to 0..1 and carve it with the Worley fBm.
-    float baseShape = clamp((n.r - 0.35) / 0.65, 0.0, 1.0);
-    float shape = baseShape * (0.4 + 0.6 * clamp(worleyFbm / 0.8, 0.0, 1.0));
-
-    float coverage = clamp(uCloudCoverage + (weather - 0.5) * 1.4 * uCloudVariation, 0.0, 1.0);
-    if (coverage <= 0.001) return overcast * uCloudDensity;
-
-    float density = shape * profile;
-    density = remapRange(density, 1.0 - coverage, 1.0, 0.0, 1.0);
-    if (density <= 0.0) return overcast * uCloudDensity;
-
-    if (detail)
-    {
-        vec3 dn = textureLod(uCloudDetail, (q + cloudEvolve() * 3.0) * uCloudDetailTiling, max(lod - 2.0, 0.0)).rgb;
-        float detailFbm = dn.r * 0.625 + dn.g * 0.25 + dn.b * 0.125;
-        // Wispy at the top, billowy at the bottom
-        float erosion = mix(detailFbm, 1.0 - detailFbm, clamp(h * 4.0, 0.0, 1.0)) * uCloudDetailStrength;
-        density = remapRange(density, erosion, 1.0, 0.0, 1.0);
-    }
-    return clamp(max(density, overcast), 0.0, 1.0) * uCloudDensity;
-}
-
-// optical depth from p towards the sun
-float cloudLightDepth(vec3 p)
-{
-    float od = 0.0;
-    float len = 100.0;
-    for (int i = 0; i < uCloudLightSteps; ++i)
-    {
-        p += uSunDir * len;
-        od += cloudDensity(p, 2.5, false) * len;
-        len *= 1.8;
-    }
-    return od * CLOUD_SIGMA;
-}
-
 // Returns the sky colour seen through the clouds along dir (skyColor = the clear sky in that direction).
 vec3 applyClouds(vec3 skyColor, vec3 dir)
 {
-    if (!uClouds || dir.y < 0.004 || uCameraPos.y >= uCloudMax) return skyColor;
-
-    float t0 = max((uCloudMin - uCameraPos.y) / dir.y, 0.0);
-    float t1 = min((uCloudMax - uCameraPos.y) / dir.y, uCloudMaxDistance);
-    if (t1 <= t0) return skyColor;
-
-    float ds = (t1 - t0) / float(uCloudSteps);
-    float t = t0 + ds * interleavedGradientNoise(gl_FragCoord.xy);
-    float lod = clamp(log2(max(ds * uCloudShapeScale * 64.0, 1.0)), 0.0, 5.0);
-
-    float cosTheta = dot(dir, uSunDir);
-    float phase = 0.55 * henyeyGreenstein(cosTheta, uCloudAnisotropy)
-                + 0.45 * henyeyGreenstein(cosTheta, -0.3);
-    phase *= 4.0 * PI * 0.5;   // isotropic scattering would give 1.0 (scaled to keep clouds from glowing)
-
-    vec3 scattered = vec3(0.0);
-    float transmittance = 1.0;
-
-    for (int i = 0; i < uCloudSteps; ++i)
-    {
-        vec3 p = uCameraPos + dir * t;
-        float d = cloudDensity(p, lod, true);
-        if (d > 0.002)
-        {
-            float lightOd = cloudLightDepth(p);
-            // Beer's law plus a cheap multiple-scattering term so deep cloud is not pitch black
-            float energy = max(exp(-lightOd), exp(-lightOd * 0.25) * 0.7);
-            float heightFrac = (p.y - uCloudMin) / (uCloudMax - uCloudMin);
-
-            vec3 light = uCloudSunColor * energy * phase + uCloudAmbient * mix(0.55, 1.0, heightFrac);
-            float stepTransmittance = exp(-d * CLOUD_SIGMA * ds);
-            scattered += transmittance * light * (1.0 - stepTransmittance);
-            transmittance *= stepTransmittance;
-            if (transmittance < 0.01) break;
-        }
-        t += ds;
-    }
-
-    // Distant clouds fade into the sky, and clouds thin out towards the horizon.
-    float haze = 1.0 - exp(-(t0 + t1) * 0.5 * uCloudHaze);
-    float horizon = smoothstep(0.004, 0.08, dir.y);
-    float coverage = (1.0 - transmittance) * horizon;
-
-    vec3 clouds = mix(scattered, skyColor * (1.0 - transmittance), haze) * horizon;
-    return skyColor * (1.0 - coverage) + clouds;
+    if (!uClouds) return skyColor;
+    vec4 clouds;
+    if (uCloudBuffered)
+        clouds = texture(uCloudBuffer, gl_FragCoord.xy / uCloudBufferScreen);
+    else
+        clouds = marchClouds(dir, fract(interleavedGradientNoise(gl_FragCoord.xy) + uCloudFrameNoise), 1.0);
+    return compositeClouds(skyColor, dir, clouds);
 }
 
 // Single-scattering atmosphere (Rayleigh + Mie), after Nishita et al. 1993.

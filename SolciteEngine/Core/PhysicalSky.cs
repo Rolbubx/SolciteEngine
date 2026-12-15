@@ -178,8 +178,15 @@ public sealed class PhysicalSky : IDisposable
         shader.SetVector3("uGroundAlbedo", MathUtil.ToLinear(GroundAlbedo));
         shader.SetBool("uStars", Stars);
 
-        if (Clouds != null) Clouds.SetUniforms(shader, cameraPosition, sun, _ambientLight);
+        if (Clouds != null) Clouds.SetUniforms(shader, cameraPosition, sun, _ambientLight, MathUtil.ToLinear(GroundAlbedo));
         else shader.SetBool("uClouds", false);
+    }
+
+    /// <summary>Uploads what the half-resolution cloud pass (clouds.frag) needs: the sun's direction and the clouds.</summary>
+    internal void SetCloudPassUniforms(Shader shader, Vector3 cameraPosition, Sun? sun)
+    {
+        shader.SetVector3("uSunDir", sun?.DirectionToSun ?? Vector3.UnitY);
+        Clouds?.SetUniforms(shader, cameraPosition, sun, _ambientLight, MathUtil.ToLinear(GroundAlbedo));
     }
 
     // ---- CPU evaluation (same model as the shader; used for lighting) ------------------------------

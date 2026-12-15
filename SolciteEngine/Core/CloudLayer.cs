@@ -60,14 +60,20 @@ public sealed class CloudLayer : IDisposable
     /// <summary>How strongly the detail noise erodes the cloud edges (0 = smooth blobs).</summary>
     public float DetailStrength { get; set; } = 0.55f;
 
+    /// <summary>
+    /// The kind of cloud where the weather does not decide (see <see cref="Variation"/>): 0 = a flat stratus sheet,
+    /// 0.5 = stratocumulus, 1 = towering cumulus.
+    /// </summary>
+    public float CloudType { get; set; } = 0.75f;
+
     /// <summary>Changes the noise pattern and the weather (regenerates the textures).</summary>
     public int Seed { get; set; } = 1337;
 
     // ---- randomness ------------------------------------------------------------------------------
 
     /// <summary>
-    /// How much the sky varies from place to place (0 = the same cover everywhere, 1 = clear patches next to thick,
-    /// towering clouds): random weather from a noise field that never repeats.
+    /// How much the sky varies from place to place (0 = the same cover and <see cref="CloudType"/> everywhere,
+    /// 1 = clear patches next to thick, towering clouds and flat sheets): random weather from a noise field that never repeats.
     /// </summary>
     public float Variation { get; set; } = 0.6f;
 
@@ -104,14 +110,27 @@ public sealed class CloudLayer : IDisposable
 
     // ---- quality ---------------------------------------------------------------------------------
 
-    /// <summary>Samples along each view ray. More = smoother, slower.</summary>
+    /// <summary>Samples along a view ray looking straight up. More = smoother, slower.</summary>
     public int Steps { get; set; } = 32;
 
+    /// <summary>The most samples along a long ray grazing the horizon (it crosses many kilometres of cloud).</summary>
+    public int MaxSteps { get; set; } = 96;
+
     /// <summary>Samples along each ray towards the sun (cloud self-shadowing).</summary>
-    public int LightSteps { get; set; } = 5;
+    public int LightSteps { get; set; } = 6;
 
     /// <summary>Clouds further away than this are not rendered.</summary>
-    public float MaxDistance { get; set; } = 50000f;
+    public float MaxDistance { get; set; } = 100000f;
+
+    /// <summary>
+    /// Ray-marches the clouds of the main view at half resolution and blends each frame with the previous ones
+    /// (reprojected as the camera turns): about four times cheaper, which pays for more samples, and smooth instead of
+    /// grainy. Off: every pixel of the sky marches its own clouds each frame.
+    /// </summary>
+    public bool HalfResolution { get; set; } = true;
+
+    /// <summary>Weight of the new frame in the half-resolution accumulation: lower = smoother, slower to follow fast changes.</summary>
+    public float TemporalBlend { get; set; } = 0.12f;
 
     /// <summary>Moves the clouds with the wind. Called by <see cref="PhysicalSky.Update"/>.</summary>
     public void Update(float deltaTime)
@@ -121,8 +140,27 @@ public sealed class CloudLayer : IDisposable
         _time += deltaTime;
     }
 
-    /// <summary>Uploads the cloud parameters and binds the noise textures used by sky.frag.</summary>
-    internal void SetUniforms(Shader shader, Vector3 cameraPosition, Sun? sun, Vector3 skyAmbient)
+    /// <summary>Size of the shape noise (the detail noise is half as big).</summary>
+    private const int ShapeTexels = 128;
+
+    /// <summary>Changes every frame: offsets the jitter of the ray march, so the temporal passes average it away.</summary>
+    internal float FrameNoise { get; private set; }
+
+    /// <summary>Called once per frame of the main view (golden-ratio sequence: well spread over any run of frames).</summary>
+    internal void NextFrame() => FrameNoise = (FrameNoise + 0.618034f) % 1f;
+
+    /// <summary>
+    /// The result of the half-resolution cloud pass for the main view (0 = none: the sky marches its clouds itself),
+    /// and the size of the target the sky is drawn into. Set by the renderer around the main sky draw only.
+    /// </summary>
+    internal int BufferTexture { get; set; }
+    internal Vector2 BufferScreen { get; set; }
+
+    /// <summary>The texture unit of the cloud pass result in the sky shader (rebound per object by the lit shader, so free here).</summary>
+    private const int BufferUnit = 15;
+
+    /// <summary>Uploads the cloud parameters and binds the noise textures used by sky.frag (and clouds.frag).</summary>
+    internal void SetUniforms(Shader shader, Vector3 cameraPosition, Sun? sun, Vector3 skyAmbient, Vector3 groundAlbedo)
     {
         if (!Enabled)
         {
@@ -130,36 +168,45 @@ public sealed class CloudLayer : IDisposable
             return;
         }
 
-        EnsureTextures();
-        _shape!.Bind(TextureUnit.Texture5);
+        SetField(shader);
         _detail!.Bind(TextureUnit.Texture6);
-        SetWeatherUniforms(shader);
 
         var tint = MathUtil.ToLinear(Tint);
         var sunLight = sun is { Enabled: true }
             ? MathUtil.ToLinear(sun.Color) * sun.AtmosphericTint * SunIntensity * (1f - 0.75f * Storm)
             : Vector3.Zero;
+        var ambient = skyAmbient * AmbientIntensity * (1f - 0.7f * Storm);
+        // The ground lit by the sun and the sky sends a little of it back up onto the cloud bases
+        float sunHeight = MathF.Max(sun?.DirectionToSun.Y ?? 0f, 0f);
+        var groundLight = groundAlbedo * (sunLight * (sunHeight / MathF.PI) + ambient * 0.5f) * 0.5f;
 
         shader.SetBool("uClouds", true);
-        shader.SetInt("uCloudShape", 5);
         shader.SetInt("uCloudDetail", 6);
         shader.SetVector3("uCameraPos", cameraPosition);
-        shader.SetFloat("uCloudMin", EffectiveAltitude);
-        shader.SetFloat("uCloudStorm", Storm);
-        shader.SetFloat("uCloudMax", EffectiveAltitude + MathF.Max(Thickness * (1f + 0.2f * Storm), 1f));
-        shader.SetFloat("uCloudCoverage", Math.Clamp(Coverage + (1.35f - Coverage) * Storm, 0f, 1.5f));
-        shader.SetFloat("uCloudDensity", Density * (1f + 2f * Storm));   // storm clouds are thicker and darker
-        shader.SetFloat("uCloudShapeScale", 1f / MathF.Max(ShapeSize, 1f));
         shader.SetFloat("uCloudDetailTiling", DetailTiling);
         shader.SetFloat("uCloudDetailStrength", Math.Clamp(DetailStrength, 0f, 0.95f));
-        shader.SetVector3("uCloudOffset", _offset);
-        shader.SetInt("uCloudSteps", Math.Clamp((int)(Steps * QualityScale), 4, 128));
+        int steps = Math.Clamp((int)(Steps * QualityScale), 4, 128);
+        shader.SetInt("uCloudSteps", steps);
+        shader.SetInt("uCloudMaxSteps", Math.Clamp((int)(MaxSteps * QualityScale), steps, 256));
         shader.SetInt("uCloudLightSteps", Math.Clamp((int)(LightSteps * QualityScale + 0.5f), 1, 12));
         shader.SetVector3("uCloudSunColor", sunLight * tint);
-        shader.SetVector3("uCloudAmbient", skyAmbient * AmbientIntensity * (1f - 0.7f * Storm) * tint);
+        shader.SetVector3("uCloudAmbient", ambient * tint);
+        shader.SetVector3("uCloudGroundLight", groundLight * tint);
         shader.SetFloat("uCloudAnisotropy", Math.Clamp(Anisotropy, 0f, 0.95f));
         shader.SetFloat("uCloudMaxDistance", MaxDistance);
         shader.SetFloat("uCloudHaze", Haze);
+        shader.SetFloat("uCloudShapeTexels", ShapeTexels);
+        shader.SetFloat("uCloudFrameNoise", FrameNoise);
+
+        bool buffered = BufferTexture != 0;
+        shader.SetBool("uCloudBuffered", buffered);
+        if (buffered)
+        {
+            GL.ActiveTexture(TextureUnit.Texture0 + BufferUnit);
+            GL.BindTexture(TextureTarget.Texture2D, BufferTexture);
+            shader.SetInt("uCloudBuffer", BufferUnit);
+            shader.SetVector2("uCloudBufferScreen", BufferScreen);
+        }
     }
 
     /// <summary>Uploads the cloud shadow parameters used by lit.frag (the shape texture goes on unit 5, as for the sky).</summary>
@@ -173,10 +220,18 @@ public sealed class CloudLayer : IDisposable
         bool on = Enabled && wanted;
         shader.SetBool("uCloudShadows", on);
         if (!on) return;
+        SetField(shader);
+        shader.SetFloat("uCloudShadowStrength", Math.Clamp(ShadowStrength + (1f - ShadowStrength) * Storm, 0f, 1f));
+    }
 
+    /// <summary>The cloud field of cloud_field.glsl: its textures, shape and weather.</summary>
+    private void SetField(Shader shader)
+    {
         EnsureTextures();
         _shape!.Bind(TextureUnit.Texture5);
-        SetWeatherUniforms(shader);
+        _weather!.Bind(TextureUnit.Texture0 + WeatherUnit);
+        shader.SetInt("uCloudShape", 5);
+        shader.SetInt("uCloudWeather", WeatherUnit);
         shader.SetFloat("uCloudMin", EffectiveAltitude);
         shader.SetFloat("uCloudStorm", Storm);
         shader.SetFloat("uCloudMax", EffectiveAltitude + MathF.Max(Thickness * (1f + 0.2f * Storm), 1f));
@@ -184,7 +239,11 @@ public sealed class CloudLayer : IDisposable
         shader.SetFloat("uCloudDensity", Density * (1f + 2f * Storm));   // storm clouds are thicker and darker
         shader.SetFloat("uCloudShapeScale", 1f / MathF.Max(ShapeSize, 1f));
         shader.SetVector3("uCloudOffset", _offset);
-        shader.SetFloat("uCloudShadowStrength", Math.Clamp(ShadowStrength + (1f - ShadowStrength) * Storm, 0f, 1f));
+        shader.SetFloat("uCloudTime", _time);
+        shader.SetFloat("uCloudEvolution", MathF.Max(Evolution, 0f));
+        shader.SetFloat("uCloudWeatherScale", 1f / MathF.Max(WeatherSize, 100f));
+        shader.SetFloat("uCloudVariation", Math.Clamp(Variation, 0f, 1f));
+        shader.SetFloat("uCloudType", Math.Clamp(CloudType, 0f, 1f));
     }
 
     private void EnsureTextures()
@@ -195,27 +254,16 @@ public sealed class CloudLayer : IDisposable
         _detail?.Dispose();
         _weather?.Dispose();
         var watch = Stopwatch.StartNew();
-        _shape = Texture3D.FromRgba(CloudNoise.Shape(64, Seed), 64);
-        _detail = Texture3D.FromRgba(CloudNoise.Detail(32, Seed + 100), 32);
-        // Random weather: periodic, domain-warped Perlin noise (alpha channel), sampled at kilometre scale.
-        _weather = Texture.FromPixels(WaterNoise.NormalMap(128, Seed + 200), 128, 128, "cloud weather", srgb: false);
+        _shape = Texture3D.FromRgba(CloudNoise.Shape(ShapeTexels, Seed), ShapeTexels);
+        _detail = Texture3D.FromRgba(CloudNoise.Detail(ShapeTexels / 2, Seed + 100), ShapeTexels / 2);
+        // Random weather: coverage, cloud type and a finer coverage octave, sampled at kilometre scale.
+        _weather = Texture.FromPixels(CloudNoise.Weather(256, Seed + 200), 256, 256, "cloud weather", srgb: false);
         _builtSeed = Seed;
         Log.Info($"Cloud noise generated in {watch.ElapsedMilliseconds} ms.");
     }
 
     /// <summary>The texture unit of the weather map (one no other pass samples from).</summary>
     private const int WeatherUnit = 14;
-
-    /// <summary>The random weather: where clouds gather and how tall they grow, slowly changing over time.</summary>
-    private void SetWeatherUniforms(Shader shader)
-    {
-        _weather!.Bind(TextureUnit.Texture0 + WeatherUnit);
-        shader.SetInt("uCloudWeather", WeatherUnit);
-        shader.SetFloat("uCloudTime", _time);
-        shader.SetFloat("uCloudEvolution", MathF.Max(Evolution, 0f));
-        shader.SetFloat("uCloudWeatherScale", 1f / MathF.Max(WeatherSize, 100f));
-        shader.SetFloat("uCloudVariation", Math.Clamp(Variation, 0f, 1f));
-    }
 
     public void Dispose()
     {
