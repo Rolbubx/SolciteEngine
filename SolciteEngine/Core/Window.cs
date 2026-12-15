@@ -353,7 +353,9 @@ public sealed class Window : GameWindow
 
         // In the editor the camera only flies while the right mouse button is held, so WASD stays free for other uses.
         bool fly = (FreeCamera || Game.ViewDetached) && (Editor == null || _lookHeld);
-        if (fly && !typing) Camera.Move(KeyboardState, dt);
+        // while editing (not playing) the flight keeps speeding up as long as a key is held
+        if (fly && !typing) Camera.Move(KeyboardState, dt, accelerate: Editor is { Playing: false });
+        else Camera.StopAccelerating();
 
         if (CursorState == CursorState.Grabbed || _lookHeld)
         {

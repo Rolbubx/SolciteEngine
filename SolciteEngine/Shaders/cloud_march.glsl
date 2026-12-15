@@ -152,6 +152,7 @@ vec4 marchClouds(vec3 dir, float jitter, float quality)
 
     vec3 scattered = vec3(0.0);
     float transmittance = 1.0;
+    float seenDistance = 0.0, seenWeight = 0.0;   // how far away what we see of the clouds is
     float t = t0 + ds * jitter;
     float k = cloudCurve(dot(dir.xz, dir.xz));
 
@@ -178,25 +179,29 @@ vec4 marchClouds(vec3 dir, float jitter, float quality)
 
             vec3 light = uCloudSunColor * sun + ambient;
             float stepTransmittance = exp(-d * CLOUD_VIEW_SIGMA * ds);
-            scattered += transmittance * light * (1.0 - stepTransmittance);
+            float seen = transmittance * (1.0 - stepTransmittance);
+            scattered += light * seen;
+            seenDistance += t * seen;
+            seenWeight += seen;
             transmittance *= stepTransmittance;
             if (transmittance < 0.01) break;
         }
         t += ds;
     }
-    return vec4(scattered, transmittance);
+    // Distant clouds fade into the sky behind them, by the distance of the clouds themselves: the span of a ray from
+    // inside the layer runs for tens of kilometres even when the cloud it shows is right there
+    float haze = seenWeight > 0.0 ? 1.0 - exp(-seenDistance / seenWeight * uCloudHaze) : 0.0;
+    return vec4(scattered * (1.0 - haze), 1.0 - (1.0 - transmittance) * (1.0 - haze));
 }
 
 // Lays marched clouds (rgb scattered, a transmittance) over the clear sky seen in direction dir.
-// Distant clouds fade into the haze of the sky behind them; nothing shows below the horizon.
+// (The distance haze is already in them: see marchClouds.)
 vec3 compositeClouds(vec3 skyColor, vec3 dir, vec4 clouds)
 {
     float t0, t1;
     if (!cloudRaySpan(dir, t0, t1)) return skyColor;
-    float haze = 1.0 - exp(-(t0 + t1) * 0.5 * uCloudHaze);
     // From the ground nothing shows below the horizon; from inside or above the layer the clouds lie below it
     float horizon = uCameraPos.y > uCloudMin ? 1.0 : smoothstep(-0.005, 0.02, dir.y);
     float coverage = (1.0 - clouds.a) * horizon;
-    vec3 lit = mix(clouds.rgb, skyColor * (1.0 - clouds.a), haze) * horizon;
-    return skyColor * (1.0 - coverage) + lit;
+    return skyColor * (1.0 - coverage) + clouds.rgb * horizon;
 }

@@ -96,7 +96,8 @@ vec3 applyClouds(vec3 skyColor, vec3 dir)
 }
 
 // Single-scattering atmosphere (Rayleigh + Mie), after Nishita et al. 1993.
-vec3 atmosphere(vec3 dir)
+// The air alone (no clouds) along dir; withSun: draw the sun's disc too
+vec3 airColor(vec3 dir, bool withSun)
 {
     vec3 origin = vec3(0.0, uPlanetRadius + uCameraHeight, 0.0);
 
@@ -155,8 +156,6 @@ vec3 atmosphere(vec3 dir)
         // Rough ground: albedo lit by the sun and sky, dimmed by the air in between.
         float daylight = smoothstep(-0.1, 0.3, uSunDir.y);
         color += uGroundAlbedo * transmittance * uSunIntensity * 0.07 * daylight;
-        // From above or inside the cloud layer the clouds lie between the eye and the ground (from below the span is empty)
-        color = applyClouds(color, dir);
     }
     else
     {
@@ -166,10 +165,32 @@ vec3 atmosphere(vec3 dir)
 
         // Sun disc, reddened and dimmed by the atmosphere along the view ray.
         float disc = smoothstep(cos(uSunRadius * 1.15), cos(uSunRadius * 0.85), mu);
-        color += disc * uSunDiscBrightness * transmittance;
-        color = applyClouds(color, dir);
+        if (withSun) color += disc * uSunDiscBrightness * transmittance;
     }
     return color;
+}
+
+// Around the horizon the air alone has a dark strip at eye level, and just under it the open sky turns into the planet's
+// ground. Both show as a hard line, straight through the distant clouds that fade into whatever is behind them. So the
+// strip takes the colour from just above it, and the ground fades in gradually below.
+const float HORIZON_LEVEL = 0.006;   // about a third of a degree above the horizon
+const float HORIZON_BLEND = 0.05;    // about 3 degrees below it
+
+vec3 atmosphere(vec3 dir)
+{
+    vec3 color;
+    if (dir.y >= HORIZON_LEVEL || dir.y <= -HORIZON_BLEND)
+        color = airColor(dir, true);
+    else
+    {
+        color = airColor(normalize(vec3(dir.x, HORIZON_LEVEL, dir.z)), false);
+        if (dir.y < 0.0)
+            color = mix(color, airColor(dir, false), smoothstep(0.0, HORIZON_BLEND, -dir.y));
+        else if (dot(dir, uSunDir) > cos(uSunRadius * 1.2))   // keep the setting sun's disc
+            color += airColor(dir, true) - airColor(dir, false);
+    }
+    // From above or inside the cloud layer the clouds also lie below the horizon (from below the span is empty there)
+    return applyClouds(color, dir);
 }
 
 // Storm: an overcast sky has no sun, no sunset glow; it is a dim grey that is lighter near the horizon

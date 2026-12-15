@@ -19,6 +19,14 @@ public sealed class Camera
     public float SprintMultiplier { get; set; } = 3f;
     public float MouseSensitivity { get; set; } = 0.12f;
 
+    /// <summary>How fast an accelerating flight speeds up: the speed is multiplied by e^(this) every second.</summary>
+    public float Acceleration { get; set; } = 0.7f;
+
+    private float _flightTime;   // seconds of uninterrupted flight, for the acceleration
+
+    /// <summary>The next flight starts from <see cref="MoveSpeed"/> again.</summary>
+    public void StopAccelerating() => _flightTime = 0f;
+
     public Camera(Vector3 position, float aspectRatio)
     {
         Position = position;
@@ -76,9 +84,16 @@ public sealed class Camera
     public Matrix4 UnjitteredProjectionMatrix =>
         Matrix4.CreatePerspectiveFieldOfView(Fov * MathUtil.Deg2Rad, AspectRatio, Near, Far);
 
-    public void Move(KeyboardState keys, float deltaTime)
+    /// <summary>Flies with the keys. With <paramref name="accelerate"/> the speed grows exponentially, without limit,
+    /// for as long as a direction is held.</summary>
+    public void Move(KeyboardState keys, float deltaTime, bool accelerate = false)
     {
-        float speed = MoveSpeed * (keys.IsKeyDown(Keys.LeftShift) ? SprintMultiplier : 1f) * deltaTime;
+        bool moving = keys.IsKeyDown(Keys.W) || keys.IsKeyDown(Keys.S) || keys.IsKeyDown(Keys.A) || keys.IsKeyDown(Keys.D)
+                      || keys.IsKeyDown(Keys.E) || keys.IsKeyDown(Keys.Q) || keys.IsKeyDown(Keys.Space) || keys.IsKeyDown(Keys.LeftControl);
+        _flightTime = moving && accelerate ? _flightTime + deltaTime : 0f;
+
+        float speed = MoveSpeed * (keys.IsKeyDown(Keys.LeftShift) ? SprintMultiplier : 1f) * MathF.Exp(Acceleration * _flightTime) * deltaTime;
+        var start = Position;
         var front = Front;
         var right = Right;
 
@@ -88,6 +103,9 @@ public sealed class Camera
         if (keys.IsKeyDown(Keys.A)) Position -= right * speed;
         if (keys.IsKeyDown(Keys.E) || keys.IsKeyDown(Keys.Space)) Position += Vector3.UnitY * speed;
         if (keys.IsKeyDown(Keys.Q) || keys.IsKeyDown(Keys.LeftControl)) Position -= Vector3.UnitY * speed;
+
+        // no speed limit, but never let the position overflow to infinity: the view could not come back from that
+        if (!float.IsFinite(Position.LengthSquared)) Position = start;
     }
 
     public void Look(float deltaX, float deltaY)
