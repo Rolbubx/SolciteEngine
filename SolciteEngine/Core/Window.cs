@@ -297,6 +297,8 @@ public sealed class Window : GameWindow
         {
             Editor = new MapEditor(this, Project);
             if (McpPort > 0) Editor.StartMcp(McpPort);
+            Editor.RenderOverrides = RenderOverrides;
+            if (RenderOnStart) { CloseAfterRender = true; Editor.RenderAnimation(); }
         }
 #endif
     }
@@ -327,6 +329,7 @@ public sealed class Window : GameWindow
     protected override void OnUpdateFrame(FrameEventArgs args)
     {
         base.OnUpdateFrame(args);
+        if (Offline != null) return;   // an offline render steps the world itself, one film frame at a time
         if (PauseWhenUnfocused && !IsFocused) return;
 
         float dt = (float)args.Time;
@@ -361,6 +364,99 @@ public sealed class Window : GameWindow
         Scene.Update(gameDt);
         Editor?.Update(dt);
         Scenes.ProcessPending();
+    }
+
+    // ---- offline rendering (an Animation project's Render) -----------------------------------------------
+
+    /// <summary>The render in progress, or null. While it runs the window draws its progress instead of the editor.</summary>
+    public OfflineRender? Offline { get; private set; }
+
+    /// <summary>Called when a render ends (finished, failed or cancelled), with the job; the editor restores the scene here.</summary>
+    public Action<OfflineRender>? OfflineFinished { get; set; }
+
+    /// <summary>Command line "--render": the editor starts the Animation project's render as soon as it is open.</summary>
+    public bool RenderOnStart { get; set; }
+
+#if !GAME
+    /// <summary>Command-line overrides of the render settings.</summary>
+    public RenderOverrides? RenderOverrides { get; set; }
+#endif
+
+    /// <summary>Closes the window once the render ends and exits with code 1 if it failed (<c>--render</c>).</summary>
+    public bool CloseAfterRender { get; set; }
+
+    /// <summary>Starts drawing the film described by <paramref name="settings"/>, one film frame per window frame.</summary>
+    public OfflineRender StartOfflineRender(OfflineRenderSettings settings)
+    {
+        Offline?.Dispose();
+        return Offline = new OfflineRender(this, settings);
+    }
+
+    /// <summary>Steps the world by a fixed <paramref name="dt"/> (what OnUpdateFrame does, without input or the editor).</summary>
+    internal void AdvanceWorld(float dt)
+    {
+        float gameDt = dt * Game.TimeScale;
+        _lastDelta = dt;
+        Game.UnscaledDeltaTime = dt;
+        Game.DeltaTime = gameDt;
+        Game.Time += gameDt;
+        Game.Frame++;
+        Game.Tick(gameDt);
+        Scene.Update(gameDt);
+        Scenes.ProcessPending();
+    }
+
+    /// <summary>The next frame fits the renderer to the viewport again (after an offline render changed its size).</summary>
+    internal void ResetRenderSize() => _renderSize = default;
+
+    private void DrawOffline(float dt)
+    {
+        var job = Offline!;
+        if (KeyboardState.IsKeyPressed(Keys.Escape)) job.Cancel();
+        job.Step();
+
+        var fb = FramebufferSize;
+        if (job.Target is { } target && job.Frame > 0)
+        {
+            // Preview of the last finished frame, letterboxed into the window
+            var (rw, rh) = job.RenderSize;
+            float scale = MathF.Min((float)fb.X / rw, (float)fb.Y / rh);
+            int w = Math.Max(1, (int)(rw * scale)), h = Math.Max(1, (int)(rh * scale));
+            int x = (fb.X - w) / 2, y = (fb.Y - h) / 2;
+            GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, target.Handle);
+            GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0);
+            GL.BlitFramebuffer(0, 0, rw, rh, x, y, x + w, y + h, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+
+        var g = Ui.Gui;
+        float panelWidth = MathF.Min(560f, ClientSize.X - 24f), panelHeight = 132f;
+        var rect = new UiRect((ClientSize.X - panelWidth) * 0.5f, ClientSize.Y - panelHeight - 18f, panelWidth, panelHeight);
+        if (g.Begin("RenderProgress", rect, WindowFlags.Fixed | WindowFlags.Panel | WindowFlags.NoScroll))
+        {
+            g.Spacing(4f);
+            g.Heading(job.Finished ? "Render finished" : $"Rendering {Path.GetFileName(job.Settings.OutputFile)}");
+            g.ProgressBar(job.TotalFrames == 0 ? 0f : (float)job.Frame / job.TotalFrames, $"frame {job.Frame} / {job.TotalFrames}");
+            g.Spacing(2f);
+            var (w2, h2) = job.RenderSize;
+            g.TextDim($"{job.Settings.Width}x{job.Settings.Height} at {job.Settings.Fps} fps, {job.Settings.Samples} samples per frame" +
+                      (job.Settings.SuperSampling > 1 ? $", drawn at {w2}x{h2}" : ""));
+            g.TextDim($"elapsed {OfflineRender.FormatTime(job.Elapsed)}   remaining about {OfflineRender.FormatTime(job.Remaining)}");
+            if (g.Button("Cancel (Esc)", 160f, ButtonStyle.Danger)) job.Cancel();
+        }
+        g.End();
+
+        Ui.End();
+        SwapBuffers();
+
+        if (job.Finished)
+        {
+            Offline = null;
+            try { OfflineFinished?.Invoke(job); }
+            finally { job.Dispose(); }
+            if (job.Error != null) Environment.ExitCode = 1;
+            if (CloseAfterRender) Close();
+        }
     }
 
     /// <summary>Makes <paramref name="scene"/> the active one (<see cref="SceneManager.Activate"/> applies its post-processing too).</summary>
@@ -432,6 +528,7 @@ public sealed class Window : GameWindow
             return;
         }
 #endif
+        if (Offline != null) { DrawOffline(dt); return; }
         if (Editor != null) Editor.Draw(dt);
         else DebugUI.Draw(dt);
         GameUi.Draw(Ui.Gui, Viewport, interactive: Editor == null || Editor.Playing);

@@ -2,6 +2,16 @@ using System.Text.Json;
 
 namespace SolciteEngine.Editor;
 
+/// <summary>What a project is for.</summary>
+public enum ProjectKind
+{
+    /// <summary>A game or an interactive map (scripts, Play, Compile, Build).</summary>
+    Game,
+
+    /// <summary>A film: one <c>Sequenceur.cs</c> script, and Render writes a video frame by frame.</summary>
+    Animation,
+}
+
 /// <summary>
 /// Where the project's source folders are. The editor writes scripts, the generated map and imported assets there
 /// (not into the build output folder, which is wiped by a rebuild).
@@ -14,12 +24,21 @@ public sealed class ProjectPaths
     /// <summary>Prefix of the folder a new project is created in: <c>Project-&lt;name&gt;</c>.</summary>
     public const string FolderPrefix = "Project-";
 
-    private ProjectPaths(string root, string name, bool isEngineSandbox)
+    private ProjectPaths(string root, string name, bool isEngineSandbox, ProjectKind kind = ProjectKind.Game)
     {
         Root = root;
         Name = name;
         IsEngineSandbox = isEngineSandbox;
+        Kind = kind;
     }
+
+    /// <summary>What the project is for: a game, or an Animation (one script, <c>Sequenceur.cs</c>, and a Render button that makes a video).</summary>
+    public ProjectKind Kind { get; }
+
+    public bool IsAnimation => Kind == ProjectKind.Animation;
+
+    /// <summary>Where Render writes its videos.</summary>
+    public string Renders => Path.Combine(Root, "renders");
 
     /// <summary>The project folder (a user project), or the folder that contains SolciteEngine.csproj (the engine sandbox).</summary>
     public string Root { get; }
@@ -79,6 +98,9 @@ public sealed class ProjectPaths
         public string Name { get; set; } = "";
         public string Engine { get; set; } = "SolciteEngine";
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+        /// <summary>"Game" (the default, also for older projects) or "Animation".</summary>
+        public string Type { get; set; } = "Game";
     }
 
     /// <summary>True if <paramref name="folder"/> holds a project file.</summary>
@@ -96,16 +118,18 @@ public sealed class ProjectPaths
             if (!File.Exists(file)) { error = $"No {ProjectFileName} in that folder: it is not a SolciteEngine project."; return null; }
 
             string name = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar));
+            var kind = ProjectKind.Game;
             try
             {
                 var info = JsonSerializer.Deserialize<ProjectFile>(File.ReadAllText(file));
                 if (!string.IsNullOrWhiteSpace(info?.Name)) name = info!.Name;
+                if (string.Equals(info?.Type, nameof(ProjectKind.Animation), StringComparison.OrdinalIgnoreCase)) kind = ProjectKind.Animation;
             }
             catch (JsonException)
             {
                 // a damaged project file: the folder name does as a name
             }
-            return new ProjectPaths(folder, name, isEngineSandbox: false);
+            return new ProjectPaths(folder, name, isEngineSandbox: false, kind);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -132,7 +156,14 @@ public sealed class ProjectPaths
     /// (Scripts with the shared usings and a first script, Models, Textures, Sounds, Skybox, Prefabs, Shaders/Custom),
     /// <c>generated-game/</c> and <c>cache/</c>. The folder must not exist yet or must be empty.
     /// </summary>
-    public static ProjectPaths? Create(string location, string name, out string error)
+    public static ProjectPaths? Create(string location, string name, out string error) =>
+        Create(location, name, ProjectKind.Game, out error);
+
+    /// <summary>
+    /// Like the other overload, for a given kind. An <see cref="ProjectKind.Animation"/> project starts with a single
+    /// script, <c>Sequenceur.cs</c> (and the shared usings), instead of <c>MyScript.cs</c>.
+    /// </summary>
+    public static ProjectPaths? Create(string location, string name, ProjectKind kind, out string error)
     {
         error = "";
         string clean = CleanName(name);
@@ -146,16 +177,17 @@ public sealed class ProjectPaths
             if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) { error = "That folder already exists and is not empty."; return null; }
 
             Directory.CreateDirectory(folder);
-            var project = new ProjectPaths(folder, clean, isEngineSandbox: false);
+            var project = new ProjectPaths(folder, clean, isEngineSandbox: false, kind);
             foreach (var sub in new[] { project.Scripts, project.Models, project.Textures, project.Sounds, project.Skybox, project.Prefabs,
                                         project.CustomShaders, project.GeneratedGame, project.Cache })
                 Directory.CreateDirectory(sub);
 
             File.WriteAllText(Path.Combine(folder, ProjectFileName),
-                JsonSerializer.Serialize(new ProjectFile { Name = clean }, new JsonSerializerOptions { WriteIndented = true }));
+                JsonSerializer.Serialize(new ProjectFile { Name = clean, Type = kind.ToString() }, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(project.Scripts, "_Usings.cs"), UsingsTemplate);
-            File.WriteAllText(Path.Combine(project.Scripts, "MyScript.cs"), ScriptTemplate);
-            File.WriteAllText(Path.Combine(folder, ".gitignore"), "cache/\ngenerated-game/bin/\ngenerated-game/obj/\ngenerated-game.new/\ngenerated-game.old/\n");
+            if (kind == ProjectKind.Animation) File.WriteAllText(Path.Combine(project.Scripts, "Sequenceur.cs"), SequenceurTemplate);
+            else File.WriteAllText(Path.Combine(project.Scripts, "MyScript.cs"), ScriptTemplate);
+            File.WriteAllText(Path.Combine(folder, ".gitignore"), "cache/\nrenders/\ngenerated-game/bin/\ngenerated-game/obj/\ngenerated-game.new/\ngenerated-game.old/\n");
             AssetDatabase.Sync(project);
             return project;
         }
@@ -176,6 +208,29 @@ public sealed class ProjectPaths
         global using OpenTK.Mathematics;
         global using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
         global using MouseButton = OpenTK.Windowing.GraphicsLibraryFramework.MouseButton;
+        """;
+
+    private const string SequenceurTemplate = """
+        /// <summary>
+        /// The film. Press Play to preview it in the editor, Render to draw every frame slowly, at full quality, into a
+        /// video (renders/*.mp4). Duration, Fps, Width, Height, Samples, SuperSampling and Output are in the Inspector.
+        /// </summary>
+        public class Sequenceur : Sequencer
+        {
+            // Animate is called for every frame with t = seconds into the film (0 .. Duration).
+            public override void Animate(float t)
+            {
+                // The camera circles the scene while pulling back a little, then looks a bit higher at the end.
+                float angle = Progress * MathF.PI * 1.2f;
+                float radius = 9f - 2f * Smooth(t, 0f, Duration);
+                var position = new Vector3(MathF.Sin(angle) * radius, 3f + Smooth(t, 2f, Duration), MathF.Cos(angle) * radius);
+                Shoot(position, new Vector3(0f, 1.2f, 0f), fov: 55f);
+
+                // Move an object of the scene by its name:
+                // var ball = Game.Find("Ball");
+                // if (ball != null) ball.Position = new Vector3(0f, 1f + MathF.Abs(MathF.Sin(t * 3f)), 0f);
+            }
+        }
         """;
 
     private const string ScriptTemplate = """

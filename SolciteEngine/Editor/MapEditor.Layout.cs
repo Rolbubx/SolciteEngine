@@ -113,6 +113,13 @@ public sealed partial class MapEditor
         else if (g.IconTextButton(IconKind.Play, "Play", 96f, ButtonStyle.Primary)) Play();
         g.Tooltip("Run the scripts and the game UI in the open scene. Stop restores every scene.");
 
+        if (Paths is { IsAnimation: true } && !Playing)
+        {
+            g.SameLine();
+            if (g.IconTextButton(IconKind.Camera, "Render", 120f, ButtonStyle.Primary)) RenderAnimation();
+            g.Tooltip("Draw the film frame by frame, slowly, at the size and quality set on the Sequenceur object (Inspector), and write an .mp4 into the project's renders folder. Needs ffmpeg.");
+        }
+
         g.SameLine();
         if (Playing)
         {

@@ -1031,3 +1031,48 @@ the effect on frames where it has nothing to do.
 - MSAA (4x) renders into an offscreen HDR target and is resolved before tone mapping; it falls back to no AA if
   the driver cannot create it.
 - The skybox is drawn after opaque and before transparent objects so blended surfaces show the sky behind them.
+
+
+## Animation projects (Sequenceur and Render)
+
+Pick **Animation** in the launcher's *New project* tab (or `--new-project <folder> <name> --animation`). The project holds
+a single script, `assets/Scripts/Sequenceur.cs`, and the editor adds an invisible **Sequenceur** object that carries it.
+`infos.json` stores `"Type": "Animation"`; projects without a type are games.
+
+```csharp
+public class Sequenceur : Sequencer
+{
+    public override void Animate(float t)          // once per frame, t = seconds into the film
+    {
+        Shoot(new Vector3(MathF.Sin(t) * 9f, 3f, MathF.Cos(t) * 9f), new Vector3(0f, 1.2f, 0f), fov: 55f);
+        Game.Find("Ball")!.Position = new Vector3(0f, 1f + MathF.Abs(MathF.Sin(t * 3f)), 0f);
+    }
+}
+```
+
+`Sequencer` (the base class) provides `Time`, `Progress` (0..1), `FrameCount`, `IsRendering`, `Smooth(t, from, to)`,
+`Path(t, (time, Vector3)...)` and `Shoot(position, target, fov)`. Its public fields are the render settings, edited in the
+Sequenceur object's Inspector:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `Duration` | 8 | length of the film in seconds |
+| `Fps` | 30 | frames per second |
+| `Width`, `Height` | 1920, 1080 | size of the video |
+| `Samples` | 8 | times each frame is drawn and averaged (temporal anti-aliasing, GI and cloud noise converge) |
+| `SuperSampling` | 1 | 2 draws at twice the size and shrinks it with a Lanczos filter (4x slower) |
+| `Crf` | 14 | h264 quality (0 lossless, 18 visually lossless, 28 small) |
+| `Output` | render.mp4 | file name, written to the project's `renders/` folder |
+| `Loop` | true | while previewing with Play: restart at the end |
+
+**Play** previews in real time (the clock follows the frame rate). **Render** stops Play, then for every film frame steps
+the world by exactly `1/Fps` second (so the result never depends on how slow the drawing is), draws it `Samples` times at
+`Width*SuperSampling` x `Height*SuperSampling` with adaptive quality off, quality 0 and denser SSGI / SSR rays, reads the
+pixels back and pipes them to `ffmpeg` (`libx264`, `yuv420p`, `+faststart`). A progress panel shows the last frame, the
+elapsed and remaining time; **Esc** or *Cancel* stops it. The scene is restored afterwards, as after Stop.
+
+ffmpeg is looked up in `SOLCITE_FFMPEG`, next to the editor (`ffmpeg` or `ffmpeg/ffmpeg`), then on the PATH. Without it the
+frames are written as PNG files in `renders/<name>_frames/`, with the command that turns them into a video.
+Headless: `dotnet run --project SolciteEngine -c Editor -- --editor --project Project-Film --render` renders and exits.
+Limits: motion blur sees no motion between the samples of one frame, and a script that uses the real clock or random numbers
+without a seed gives a different film each time.

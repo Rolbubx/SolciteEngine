@@ -40,6 +40,9 @@ generated = true;   // the shipped game is the one the editor compiled (an empty
 #endif
 int mcpPort = 0;   // --mcp [port]: the editor serves its MCP tools on this port (0 = off)
 string? startMenu = null, screenshot = null, startScene = null, projectFolder = null;
+string? newProjectLocation = null, newProjectName = null;
+bool animationProject = false, renderOnStart = false;
+var renderOverrides = new SolciteEngine.Core.RenderOverrides();
 bool sandbox = false, forceLauncher = false, forceSetup = false, update = false, checkUpdate = false;
 float[]? cameraView = null;
 var argv = Environment.GetCommandLineArgs();
@@ -75,6 +78,14 @@ for (int i = 1; i < argv.Length; i++)
     if (argv[i] == "--setup") forceSetup = true;   // the editor: run the first-launch setup again (checks, shader cache)
     if (argv[i] == "--update") update = true;   // check GitHub for a newer release, install it and restart
     if (argv[i] == "--check-update") checkUpdate = true;   // only report whether a newer release exists
+    if (argv[i] == "--new-project" && i + 2 < argv.Length) { newProjectLocation = argv[i + 1]; newProjectName = argv[i + 2]; }   // the editor: create a project (in <location>) and open it
+    if (argv[i] == "--animation") animationProject = true;   // with --new-project: an Animation project (one script, Sequenceur.cs, and a Render button)
+    if (argv[i] == "--render") renderOnStart = true;   // the editor: render the Animation project to renders/*.mp4 as soon as it is open, then close
+    if (argv[i] == "--render-size" && i + 1 < argv.Length && argv[i + 1].Split('x') is { Length: 2 } wh && int.TryParse(wh[0], out int rw) && int.TryParse(wh[1], out int rh)) { renderOverrides.Width = rw; renderOverrides.Height = rh; }
+    if (argv[i] == "--render-fps" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int rfps)) renderOverrides.Fps = rfps;
+    if (argv[i] == "--render-seconds" && i + 1 < argv.Length && float.TryParse(argv[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float rsec)) renderOverrides.Seconds = rsec;
+    if (argv[i] == "--render-samples" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int rsamp)) renderOverrides.Samples = rsamp;
+    if (argv[i] == "--render-supersampling" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int rss)) renderOverrides.SuperSampling = rss;
     if (argv[i] == "--sandbox") sandbox = true;   // the editor: open the engine's own folder, without the project launcher
 }
 if (checkUpdate)
@@ -91,6 +102,13 @@ if (IsEditor) generated = true;
 // The editor asks which project to open (or create) first, unless a project or smoke-test option says otherwise.
 bool showLauncher = IsEditor && projectFolder == null && !sandbox && (maxFrames == 0 || forceLauncher);
 SolciteEngine.Editor.ProjectPaths? chosenProject = null;
+if (IsEditor && newProjectLocation != null && newProjectName != null)
+{
+    var created = SolciteEngine.Editor.ProjectPaths.Create(newProjectLocation, newProjectName,
+        animationProject ? SolciteEngine.Editor.ProjectKind.Animation : SolciteEngine.Editor.ProjectKind.Game, out string createError);
+    if (created == null) { Log.Warn($"Cannot create the project: {createError}"); return 1; }
+    projectFolder = created.Root;
+}
 if (IsEditor && projectFolder != null)
 {
     chosenProject = SolciteEngine.Editor.ProjectPaths.Open(projectFolder, out string projectError);
@@ -102,6 +120,8 @@ if (IsEditor && projectFolder != null)
 using var window = new Window(IsEditor ? "SolciteEngine Editor" : "SolciteEngine", 1280, 720, maxFrames) { IsEditor = IsEditor, UncappedFps = noVsync, ScreenshotPath = screenshot, StartMenu = startMenu, McpPort = mcpPort };
 #if !GAME
 window.ShowLauncher = showLauncher;
+window.RenderOnStart = renderOnStart;
+window.RenderOverrides = renderOverrides;
 window.RunSetup = IsEditor && (maxFrames == 0 || forceSetup);   // smoke tests skip it unless --setup is given
 window.ForceSetup = forceSetup;
 window.Project = chosenProject;
@@ -127,7 +147,11 @@ window.Initialize = w =>
     // A project of its own: its saved game, or a fresh empty scene for a new project.
     if (IsEditor && w.Project is { IsEngineSandbox: false } project)
     {
-        if (!SolciteEngine.Editor.ProjectLoader.TryBuild(w, project)) BuildNewProjectScene(w);
+        if (!SolciteEngine.Editor.ProjectLoader.TryBuild(w, project))
+        {
+            BuildNewProjectScene(w);
+            if (project.IsAnimation) AddAnimationProps(w);
+        }
         return;
     }
 #endif
@@ -235,4 +259,22 @@ static void BuildTestRoom(Window window, bool setCamera)
         window.Camera.Position = new Vector3(0f, 3f, half - 0.1f);
         window.Camera.LookAt(new Vector3(0f, 2.8f, -half));
     }
+}
+
+// ---- An Animation project's first scene: the new-project scene with something to film ---------------------------------
+static void AddAnimationProps(Window window)
+{
+    var scene = window.Scene;
+    GameObject Prop(string name, Mesh mesh, Vector3 position, Color4 colour, float roughness)
+    {
+        var prop = new GameObject(mesh, position) { Name = name };
+        prop.Material.Color = colour;
+        prop.Material.Roughness = roughness;
+        prop.Material.Metallic = 0f;
+        scene.Add(prop);
+        return prop;
+    }
+    Prop("Ball", Primitives.Sphere(1f, 48), new Vector3(-1.6f, 1f, 0f), new Color4(0.85f, 0.12f, 0.1f, 1f), 0.35f);
+    Prop("Crate", Primitives.Cube(1.6f), new Vector3(1.6f, 0.8f, 0.4f), new Color4(0.15f, 0.45f, 0.85f, 1f), 0.6f);
+    Prop("Ring", Primitives.Torus(0.9f, 0.25f), new Vector3(0f, 0.3f, -2.2f), new Color4(0.9f, 0.75f, 0.2f, 1f), 0.25f);
 }

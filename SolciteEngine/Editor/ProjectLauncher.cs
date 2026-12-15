@@ -21,6 +21,7 @@ public sealed class ProjectLauncher
     private string _newName = "MyGame";
     private string _newLocation = ProjectPaths.DefaultLocation();
     private string _error = "";
+    private int _newKind;   // 0 = Game, 1 = Animation
 
     public ProjectLauncher(Window window)
     {
@@ -113,7 +114,10 @@ public sealed class ProjectLauncher
 
     private void DrawNewTab(Gui.Gui g)
     {
-        g.InputText("Name", ref _newName, "MyGame");
+        g.SeparatorText("Type");
+        _newKind = g.TabBar("newprojectkind", new[] { "Game", "Animation" }, _newKind, new[] { IconKind.Cube, IconKind.Camera }, compact: true);
+        g.Spacing(4f);
+        g.InputText("Name", ref _newName, _newKind == 1 ? "MyFilm" : "MyGame");
         g.InputText("Location", ref _newLocation, "folder that will contain the project");
         g.Spacing(4f);
 
@@ -122,14 +126,18 @@ public sealed class ProjectLauncher
             ? "The project folder will be created inside the location."
             : "Creates: " + Path.Combine(_newLocation.Trim(), ProjectPaths.FolderPrefix + clean));
         g.Spacing(8f);
-        g.TextWrapped("A project is a Project-<name> folder with infos.json, assets (scripts, models, textures, sounds, prefabs, shaders), " +
-                      "cache and the game the editor writes when " +
-                      "you press Compile (generated-game).", dim: true);
+        if (_newKind == 1)
+            g.TextWrapped("An Animation project opens the editor with a single script, Sequenceur.cs, that moves the camera and the objects over " +
+                          "time. Play previews it; Render draws every frame slowly at a higher resolution and gives you an .mp4 (needs ffmpeg).", dim: true);
+        else
+            g.TextWrapped("A project is a Project-<name> folder with infos.json, assets (scripts, models, textures, sounds, prefabs, shaders), " +
+                          "cache and the game the editor writes when " +
+                          "you press Compile (generated-game).", dim: true);
         g.Spacing(10f);
 
         if (g.Button("Create project", 200f, ButtonStyle.Primary))
         {
-            var project = ProjectPaths.Create(_newLocation, _newName, out string error);
+            var project = ProjectPaths.Create(_newLocation, _newName, _newKind == 1 ? ProjectKind.Animation : ProjectKind.Game, out string error);
             if (project != null) Choose(project);
             else _error = error;
         }

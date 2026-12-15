@@ -38,13 +38,17 @@ public sealed class PostContext
     /// <summary>Lower-left corner, in window pixels, of the area of the window's framebuffer the result is drawn into.</summary>
     internal OpenTK.Mathematics.Vector2i OutputOffset { get; set; }
 
-    /// <summary>Where this effect's result must end up; null means the window's framebuffer.</summary>
+    /// <summary>Where this effect's result must end up; null means <see cref="FinalTarget"/>, or the window's framebuffer.</summary>
     internal Framebuffer? Output { get; set; }
+
+    /// <summary>An offscreen target the finished image is drawn into instead of the window (offline rendering); null = the window.</summary>
+    internal Framebuffer? FinalTarget { get; set; }
 
     /// <summary>Binds the chain's output target (use after rendering into internal buffers).</summary>
     public void BindOutput()
     {
         if (Output != null) Output.Bind();
+        else if (FinalTarget != null) FinalTarget.Bind();
         else Framebuffer.BindDefault(OutputOffset.X, OutputOffset.Y, Width, Height);
     }
 
