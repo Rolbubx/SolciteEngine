@@ -187,6 +187,7 @@ SolciteEngine/publish-game.ps1 -NoAot     # Windows: trimmed ReadyToRun single-f
 | `--frames N` | close after N frames (smoke tests) |
 | `--screenshot <file.png>` | with `--frames`: save the last frame |
 | `--camera x,y,z,tx,ty,tz` | fix the view (screenshots) |
+| `--testroom` | a closed cubic test room (red / green / blue / white walls, a red and a green ball, one white light) for lighting tests; `--camera` still overrides the view |
 | `--novsync` | uncap the frame rate |
 | `--nosplash` | game: start without the start-up screen |
 | `--build-game` | editor: build the game like the Build window's button, then close (exit code 0 or 1) |

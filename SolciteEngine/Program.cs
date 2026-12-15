@@ -34,7 +34,7 @@ int maxFrames = 0;
 bool noVsync = false, dry = false, noSplash = false, buildGame = false;
 var offList = new List<string>();
 string? playSound = null;
-bool noSky = false, noShadow = false, noReflect = false, generated = false;
+bool noSky = false, noShadow = false, noReflect = false, generated = false, testRoom = false;
 #if GAME
 generated = true;   // the shipped game is the one the editor compiled (an empty scene is only a fallback)
 #endif
@@ -52,6 +52,7 @@ for (int i = 1; i < argv.Length; i++)
     if (argv[i] == "--dry") dry = true;   // no rain, to compare speed
     if (argv[i] == "--playsound" && i + 1 < argv.Length) playSound = argv[i + 1];   // smoke-test the sound system
     if (argv[i] == "--off" && i + 1 < argv.Length) offList.Add(argv[i + 1]);   // switch a post effect off by name, to compare speed
+    if (argv[i] == "--testroom") testRoom = true;   // a closed cubic room (red/green/blue/white walls, two balls, a white light) for lighting tests
     if (argv[i] == "--nosky") noSky = true;
     if (argv[i] == "--noreflect") noReflect = true;
     if (argv[i] == "--noshadow") noShadow = true;
@@ -150,7 +151,8 @@ window.Initialize = w =>
 #endif
 
     // Nothing compiled yet: start from an empty scene (sun, sky and a ground).
-    BuildNewProjectScene(w);
+    if (testRoom) BuildTestRoom(w, setCamera: cameraView == null);
+    else BuildNewProjectScene(w);
     if (dry) w.Scene.Rain = null;
     if (playSound != null) Sound.PlayOnce(playSound, 0.5f);
     foreach (var name in offList) foreach (var e in w.Renderer.Post.Effects) if (e.Name == name) e.Enabled = false;
@@ -177,4 +179,60 @@ static void BuildNewProjectScene(Window window)
     scene.Add(ground);
     window.Camera.Position = new Vector3(0f, 3f, 9f);
     window.Camera.LookAt(new Vector3(0f, 1f, 0f));
+}
+
+// ---- The test room: a closed 6 m cube (red / green / blue / white walls), a red and a green ball, one white light ----------
+// For every lighting test (global illumination, shadows, reflections...): the only light is inside the room, so what the
+// walls and balls show is bounced light. Start it with "--testroom"; "--camera" still overrides the view.
+static void BuildTestRoom(Window window, bool setCamera)
+{
+    const float half = 3f, wall = 0.2f, height = 6f;
+    var scene = window.Scene;
+    scene.Name = "TestRoom";
+    scene.Sun = null;                 // a closed room: no sun, no sky, almost no ambient
+    scene.Skybox = null;
+    scene.AmbientIntensity = 0.01f;
+
+    GameObject Box(string name, Vector3 centre, Vector3 size, Color4 colour)
+    {
+        var box = new GameObject(Primitives.Cube(1f), centre) { Name = name, Scale = size };
+        box.Material.Color = colour;
+        box.Material.SpecularStrength = 0.05f;
+        box.Material.Roughness = 1f;
+        box.Material.Metallic = 0f;
+        scene.Add(box);
+        return box;
+    }
+
+    var white = new Color4(0.8f, 0.8f, 0.8f, 1f);
+    float outer = half * 2f + wall * 2f;
+    Box("Floor", new Vector3(0, -wall / 2, 0), new Vector3(outer, wall, outer), white);
+    Box("Ceiling", new Vector3(0, height + wall / 2, 0), new Vector3(outer, wall, outer), white);
+    Box("Wall White (front)", new Vector3(0, height / 2, half + wall / 2), new Vector3(outer, height, wall), white);
+    Box("Wall Blue (back)", new Vector3(0, height / 2, -half - wall / 2), new Vector3(outer, height, wall), new Color4(0.1f, 0.2f, 0.85f, 1f));
+    Box("Wall Red (left)", new Vector3(-half - wall / 2, height / 2, 0), new Vector3(wall, height, outer), new Color4(0.85f, 0.1f, 0.1f, 1f));
+    Box("Wall Green (right)", new Vector3(half + wall / 2, height / 2, 0), new Vector3(wall, height, outer), new Color4(0.1f, 0.75f, 0.15f, 1f));
+
+    GameObject Ball(string name, Vector3 centre, Color4 colour)
+    {
+        var ball = new GameObject(Primitives.Sphere(0.8f, 48), centre) { Name = name };
+        ball.Material.Color = colour;
+        ball.Material.SpecularStrength = 0.3f;
+        ball.Material.Roughness = 0.5f;
+        ball.Material.Metallic = 0f;
+        scene.Add(ball);
+        return ball;
+    }
+
+    Ball("Ball Red", new Vector3(-1.3f, 0.8f, -1.2f), new Color4(0.9f, 0.1f, 0.1f, 1f));
+    Ball("Ball Green", new Vector3(1.1f, 0.8f, -0.1f), new Color4(0.1f, 0.85f, 0.15f, 1f));
+
+    scene.AddLight(new PointLight(new Vector3(0f, height - 0.4f, 0f), Color4.White, intensity: 14f, range: 14f) { Name = "Room Light" });
+
+    if (setCamera)
+    {
+        window.Camera.Fov = 85f;
+        window.Camera.Position = new Vector3(0f, 3f, half - 0.1f);
+        window.Camera.LookAt(new Vector3(0f, 2.8f, -half));
+    }
 }
