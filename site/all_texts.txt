@@ -1,0 +1,80 @@
+# Solcite — all_texts.txt
+# Un texte par composant du site, au format : clé = valeur
+# Pour traduire : remplace seulement la partie après le « = ». Ne change pas les clés.
+# Les lignes qui commencent par # sont ignorées. Une valeur tient sur une seule ligne.
+# Le fichier est lu par index.html au chargement (le site doit être servi en http, pas ouvert en file://).
+
+
+# --- Métadonnées de la page ---
+meta.title = Solcite — moteur 3D et éditeur de cartes en C#
+meta.description = SolciteEngine : un moteur de jeu 3D et un éditeur de cartes en C# sur .NET 8 et OpenGL.
+
+# --- Navigation ---
+nav.features = Fonctions
+nav.preview = Aperçu
+nav.start = Démarrer
+nav.github = GitHub ↗
+
+# --- Hero (haut de page) ---
+hero.eyebrow = SolciteEngine · C# · .NET 8 · OpenGL
+hero.title1 = Construis le monde.
+hero.title2 = Livre le jeu.
+hero.sub = Un moteur 3D et un éditeur de cartes en C#. Compose ta scène, script-la, puis livre un jeu qui ne contient que le runtime dont il a besoin.
+hero.cta_primary = Démarrer →
+hero.cta_secondary = Voir les fonctions
+hero.scroll = Scroll
+
+# --- Section Fonctions ---
+features.label = 01 / Fonctions
+features.title1 = Tout ce qu'il faut,
+features.title2 = rien de plus.
+features.lead = Un éditeur complet, un rendu moderne et une physique intégrée, dans un seul projet C#.
+
+# --- Cartes de fonctions ---
+feature1.tag = Éditeur
+feature1.title = Éditeur de cartes
+feature1.text = Hiérarchie, inspecteur, gizmos, sculpture de terrain, prefabs, designer d'interface et compilation C# en direct.
+feature2.tag = Rendu
+feature2.title = Rendu physique
+feature2.text = Ciel et nuages volumétriques, ombres en cascade, océan FFT, herbe instanciée, pluie, brouillard et occlusion culling.
+feature3.tag = Post-traitement
+feature3.title = Effets d'image
+feature3.text = SSAO, illumination globale, réflexions, TAA, flou de mouvement, bloom, profondeur de champ et étalonnage.
+feature4.tag = Matériaux
+feature4.title = PBR et glTF
+feature4.text = Métallique-rugosité, normal maps, occlusion et émissif. Import FBX, glTF, OBJ et DAE via Assimp.
+feature5.tag = Gameplay
+feature5.title = Physique et collisions
+feature5.text = Corps rigides BepuPhysics, joints, raycasts, simulation à pas fixe interpolée, navmesh et pathfinding A*.
+feature6.tag = Livraison
+feature6.title = Build léger
+feature6.text = Un jeu livré contient le jeu et le runtime du moteur, jamais l'éditeur. Windows, Linux et macOS.
+
+# --- Section Aperçu ---
+preview.label = 02 / Aperçu
+preview.title1 = De la scène
+preview.title2 = au rendu.
+preview.lead = Mode Animation : un script déplace la caméra, le moteur rend chaque image en pleine qualité et écrit un .mp4.
+preview.image_alt = Capture d'une scène rendue avec SolciteEngine
+preview.tag1 = Ombres en cascade
+preview.tag2 = Réflexions
+preview.tag3 = PBR
+
+# --- Chiffres ---
+stat1.value = .NET 8
+stat1.label = Runtime
+stat2.value = GL 4.1
+stat2.label = OpenGL core
+stat3.value = 3
+stat3.label = Win · Linux · macOS
+stat4.value = C#
+stat4.label = Scripts en direct
+
+# --- Section Démarrer ---
+start.label = 03 / Démarrer
+start.title1 = Une commande
+start.title2 = suffit.
+start.cta = Voir sur GitHub ↗
+
+# --- Pied de page ---
+footer.credit = SolciteEngine · Rolbubx
