@@ -24,6 +24,11 @@ public sealed class OfflineRenderSettings
     /// <summary>The .mp4 to write. Without an ffmpeg, a folder of PNG frames named after it is written instead.</summary>
     public string OutputFile { get; set; } = "render.mp4";
 
+    /// <summary>When set, every <see cref="PreviewEvery"/>th finished frame is also saved here as a small JPEG (<c>frame_00012.jpg</c>), with <c>progress.json</c> beside it, to follow a long render from outside.</summary>
+    public string? PreviewFolder { get; set; }
+
+    public int PreviewEvery { get; set; } = 6;
+
     /// <summary>Clamps everything to values that work (even sizes for h264, sensible limits).</summary>
     public OfflineRenderSettings Normalized()
     {
@@ -48,6 +53,11 @@ public sealed class RenderOverrides
     public int? SuperSampling { get; set; }
     public float? Seconds { get; set; }
 
+    /// <summary>Folder for JPEG previews and progress.json while rendering (<c>--render-preview</c>).</summary>
+    public string? PreviewFolder { get; set; }
+
+    public int? PreviewEvery { get; set; }
+
     public void Apply(OfflineRenderSettings settings)
     {
         if (Width is { } w) settings.Width = w;
@@ -55,6 +65,8 @@ public sealed class RenderOverrides
         if (Fps is { } fps) settings.Fps = fps;
         if (Samples is { } samples) settings.Samples = samples;
         if (SuperSampling is { } ss) settings.SuperSampling = ss;
+        if (PreviewFolder != null) settings.PreviewFolder = PreviewFolder;
+        if (PreviewEvery is { } every) settings.PreviewEvery = every;
     }
 }
 
@@ -135,7 +147,9 @@ public sealed class OfflineRender : IDisposable
             for (int s = 0; s < Settings.Samples; s++) _window.Renderer.Render(_window.Scene, camera);
 
             if (!WriteFrame()) { Fail(_encoder != null ? $"ffmpeg stopped: {_encoder.Log.Trim()}" : "Could not write the frame."); return; }
+            if (Settings.PreviewFolder != null && (Frame % Math.Max(1, Settings.PreviewEvery) == 0 || Frame == TotalFrames - 1)) SavePreview();
             Frame++;
+            if (Frame % 10 == 0) Log.Info($"Render: frame {Frame}/{TotalFrames}, {FormatTime(_clock.Elapsed)} elapsed, about {FormatTime(Remaining)} left.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -219,6 +233,24 @@ public sealed class OfflineRender : IDisposable
             output.Encode(stream, SkiaSharp.SKEncodedImageFormat.Png, 100);
         }
         return true;
+    }
+
+    /// <summary>Saves the frame in <see cref="_pixels"/> as a 640-wide JPEG and rewrites progress.json.</summary>
+    private void SavePreview()
+    {
+        string folder = Settings.PreviewFolder!;
+        Directory.CreateDirectory(folder);
+        using var bitmap = new SkiaSharp.SKBitmap(_renderWidth, _renderHeight, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Opaque);
+        var target = bitmap.GetPixelSpan();
+        int row = _renderWidth * 4;
+        for (int y = 0; y < _renderHeight; y++)
+            _pixels.AsSpan((_renderHeight - 1 - y) * row, row).CopyTo(target.Slice(y * row, row));
+        int w = Math.Min(640, _renderWidth), h = Math.Max(1, _renderHeight * w / _renderWidth);
+        using var small = bitmap.Resize(new SkiaSharp.SKImageInfo(w, h), SkiaSharp.SKFilterQuality.High);
+        using (var stream = File.Create(Path.Combine(folder, $"frame_{Frame:00000}.jpg")))
+            small.Encode(stream, SkiaSharp.SKEncodedImageFormat.Jpeg, 85);
+        File.WriteAllText(Path.Combine(folder, "progress.json"),
+            $"{{\"frame\":{Frame + 1},\"total\":{TotalFrames},\"elapsedSeconds\":{_clock.Elapsed.TotalSeconds:0},\"remainingSeconds\":{Remaining.TotalSeconds:0},\"fps\":{Settings.Fps},\"width\":{Settings.Width},\"height\":{Settings.Height},\"samples\":{Settings.Samples}}}");
     }
 
     // ---- the end -------------------------------------------------------------------------------------

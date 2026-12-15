@@ -26,25 +26,56 @@ const float CLOUD_VIEW_SIGMA = CLOUD_SIGMA * 3.0;
 // so the layer bends down to the horizon instead of being a flat ceiling.
 float cloudCurve(float horizontalSq) { return horizontalSq / (2.0 * CLOUD_EARTH_RADIUS); }
 
-// Distance along dir (from the camera) to the height `level` above the curved ground, or -1 if never reached.
-// Solves  camY + dir.y t + k t^2 = level  with k = (dir.x^2 + dir.z^2) / 2R, in a form stable for k -> 0.
-float cloudRayToLevel(vec3 dir, float camY, float level)
+// Smallest positive distance along dir (from the camera) at which the ray is `level` metres above the curved ground,
+// or -1 if it never is. Solves  camY + dir.y t + k t^2 = level  with k = (dir.x^2 + dir.z^2) / 2R, in a form that is
+// stable for k -> 0. Works for rays going up or down, from below, inside or above the layer.
+float cloudRayLevelHit(vec3 dir, float camY, float level)
 {
     float k = cloudCurve(dot(dir.xz, dir.xz));
     float c = camY - level;
-    if (c >= 0.0) return 0.0;   // already above that level
-    float disc = dir.y * dir.y - 4.0 * k * c;
-    float denom = dir.y + sqrt(disc);
-    return denom > 1e-9 ? -2.0 * c / denom : -1.0;
+    float b = dir.y;
+    if (k < 1e-13)
+    {
+        if (abs(b) < 1e-9) return -1.0;
+        float t = -c / b;
+        return t > 0.0 ? t : -1.0;
+    }
+    float disc = b * b - 4.0 * k * c;
+    if (disc < 0.0) return -1.0;
+    float q = -0.5 * (b + (b >= 0.0 ? 1.0 : -1.0) * sqrt(disc));
+    float r1 = q / k;
+    float r2 = q != 0.0 ? c / q : -1.0;
+    float lo = min(r1, r2), hi = max(r1, r2);
+    if (lo > 0.0) return lo;
+    return hi > 0.0 ? hi : -1.0;
 }
 
-// The near and far ends of the view ray inside the layer (false if it misses it)
+// The near and far ends of the view ray inside the layer (false if it misses it). The camera can be below the layer
+// (the ray goes up into it), inside it (the span starts at 0) or above it (the ray goes down onto the cloud tops).
 bool cloudRaySpan(vec3 dir, out float t0, out float t1)
 {
-    if (uCameraPos.y >= uCloudMax) return false;   // above the clouds: the sky shows no layer from there
-    t0 = cloudRayToLevel(dir, uCameraPos.y, uCloudMin);
-    t1 = cloudRayToLevel(dir, uCameraPos.y, uCloudMax);
-    if (t0 < 0.0 || t1 < 0.0) return false;
+    float y = uCameraPos.y;
+    float hitMin = cloudRayLevelHit(dir, y, uCloudMin);
+    float hitMax = cloudRayLevelHit(dir, y, uCloudMax);
+    if (y < uCloudMin)
+    {
+        t0 = hitMin;
+        t1 = hitMax;
+        if (t0 < 0.0 || t1 < 0.0) return false;
+    }
+    else if (y <= uCloudMax)
+    {
+        t0 = 0.0;
+        t1 = (hitMin > 0.0 && hitMax > 0.0) ? min(hitMin, hitMax) : max(hitMin, hitMax);
+        if (t1 < 0.0) t1 = uCloudMaxDistance;
+    }
+    else
+    {
+        t0 = hitMax;
+        t1 = hitMin;
+        if (t0 < 0.0) return false;
+        if (t1 < 0.0) t1 = uCloudMaxDistance;   // it grazes the top and flies on
+    }
     t1 = min(t1, uCloudMaxDistance);
     return t1 > t0;
 }
@@ -163,7 +194,8 @@ vec3 compositeClouds(vec3 skyColor, vec3 dir, vec4 clouds)
     float t0, t1;
     if (!cloudRaySpan(dir, t0, t1)) return skyColor;
     float haze = 1.0 - exp(-(t0 + t1) * 0.5 * uCloudHaze);
-    float horizon = smoothstep(-0.005, 0.02, dir.y);
+    // From the ground nothing shows below the horizon; from inside or above the layer the clouds lie below it
+    float horizon = uCameraPos.y > uCloudMin ? 1.0 : smoothstep(-0.005, 0.02, dir.y);
     float coverage = (1.0 - clouds.a) * horizon;
     vec3 lit = mix(clouds.rgb, skyColor * (1.0 - clouds.a), haze) * horizon;
     return skyColor * (1.0 - coverage) + lit;

@@ -58,6 +58,9 @@ public abstract class Sequencer : Script
     /// <summary>The camera the film is shot with.</summary>
     protected Camera Cam => Game.Camera;
 
+    /// <summary>Jumps the film's clock to <paramref name="t"/> seconds (to test a shot without playing what comes before).</summary>
+    protected void Seek(float t) => Time = Math.Max(0f, t);
+
     /// <summary>Called once per frame with the time in seconds: move the camera and the objects here.</summary>
     public abstract void Animate(float t);
 

@@ -85,6 +85,8 @@ for (int i = 1; i < argv.Length; i++)
     if (argv[i] == "--render-fps" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int rfps)) renderOverrides.Fps = rfps;
     if (argv[i] == "--render-seconds" && i + 1 < argv.Length && float.TryParse(argv[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float rsec)) renderOverrides.Seconds = rsec;
     if (argv[i] == "--render-samples" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int rsamp)) renderOverrides.Samples = rsamp;
+    if (argv[i] == "--render-preview" && i + 1 < argv.Length) renderOverrides.PreviewFolder = argv[i + 1];   // JPEG previews + progress.json while rendering
+    if (argv[i] == "--render-preview-every" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int rpe)) renderOverrides.PreviewEvery = rpe;
     if (argv[i] == "--render-supersampling" && i + 1 < argv.Length && int.TryParse(argv[i + 1], out int rss)) renderOverrides.SuperSampling = rss;
     if (argv[i] == "--sandbox") sandbox = true;   // the editor: open the engine's own folder, without the project launcher
 }

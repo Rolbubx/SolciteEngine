@@ -155,6 +155,8 @@ vec3 atmosphere(vec3 dir)
         // Rough ground: albedo lit by the sun and sky, dimmed by the air in between.
         float daylight = smoothstep(-0.1, 0.3, uSunDir.y);
         color += uGroundAlbedo * transmittance * uSunIntensity * 0.07 * daylight;
+        // From above or inside the cloud layer the clouds lie between the eye and the ground (from below the span is empty)
+        color = applyClouds(color, dir);
     }
     else
     {
