@@ -15,6 +15,7 @@ public static class GamePostProcessing
     {
         var post = window.Renderer.Post;
         post.Add(new SsrEffect());   // first: it reads the reflectivity the lit shader leaves in the image alpha
+        post.Add(new SsgiEffect());  // bounced light, before the AO so creases darken it too
         post.Add(new SsaoEffect());
         post.Add(new ContactShadowsEffect());
         post.Add(new VolumetricFogEffect());

@@ -127,11 +127,14 @@ public sealed class PostProcess : IDisposable
     /// <summary>Runs the whole chain and leaves the result in the window's framebuffer.</summary>
     /// <summary>Show the scene's values as they are: no effects, no tone mapping (debug views).</summary>
     public bool Raw { get; set; }
+    /// <summary>When set, the finished image is drawn into this target instead of the window (the offline render of an Animation).</summary>
+    public Framebuffer? FinalTarget { get; set; }
 
     public void Render(Shader toneMapShader, int sceneTexture, int depthTexture, Camera camera, Scene scene,
         int width, int height, Vector2i outputOffset = default)
     {
         _context.OutputOffset = outputOffset;
+        _context.FinalTarget = FinalTarget;
         float now = (float)_clock.Elapsed.TotalSeconds;
         _context.Width = width;
         _context.Height = height;
@@ -154,7 +157,8 @@ public sealed class PostProcess : IDisposable
         if (Raw)
         {
             _context.Output = null;
-            Framebuffer.BindDefault(outputOffset.X, outputOffset.Y, width, height);
+            if (FinalTarget != null) FinalTarget.Bind();
+            else Framebuffer.BindDefault(outputOffset.X, outputOffset.Y, width, height);
             DrawToneMap(toneMapShader, sceneTexture);
             return;
         }
@@ -182,7 +186,8 @@ public sealed class PostProcess : IDisposable
         if (_ldrRun.Count == 0)
         {
             _context.Output = null;
-            Framebuffer.BindDefault(_context.OutputOffset.X, _context.OutputOffset.Y, width, height);
+            if (FinalTarget != null) FinalTarget.Bind();
+            else Framebuffer.BindDefault(_context.OutputOffset.X, _context.OutputOffset.Y, width, height);
             DrawToneMap(toneMapShader, texture);
             return;
         }

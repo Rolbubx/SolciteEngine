@@ -24,7 +24,7 @@ SolciteEngine/
   Core/                 window and render loop, scene graph, materials, models, lights, sky, clouds, water, terrain,
                         grass, collisions, NavMesh (navigation mesh and pathfinding), Skeleton, AnimationClip and SkeletonPose (skeletal animation), post-processing base classes
   Effects/              BloomEffect, DepthOfFieldEffect, SunRaysEffect, VignetteEffect, ChromaticAberrationEffect,
-                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsrEffect, SsaoEffect, ContactShadowsEffect, TaaEffect, MotionBlurEffect, LensFlareEffect
+                        FilmGrainEffect, ColorGradingEffect, ColorCorrectionEffect, FxaaEffect, SsrEffect, SsgiEffect, SsaoEffect, ContactShadowsEffect, TaaEffect, MotionBlurEffect, LensFlareEffect
   Core/Physics/         PhysicsWorld: the BepuPhysics simulation behind Rigidbody (fixed step, static world, queries)
   Scripting/            Script (base class), Game (the API for scripts), Rigidbody and the joints, NavMeshSurface and NavMeshAgent, Animator, ScriptCompiler (Roslyn, editor only)
   Player/Data/          SaveData: game saves (DataSave, DataLoad, DataUpdate, DataDelete), one JSON file per save
@@ -921,18 +921,28 @@ scene.Skybox = new Skybox(new PhysicalSky { MieCoefficient = 0.03f });
 scene.Skybox = new Skybox(new PhysicalSky { Clouds = new CloudLayer { Coverage = 0.55f, WindSpeed = 15f } });
 ```
 
-`CloudLayer` ray-marches a slab of 3D noise (Perlin-Worley shape plus Worley erosion, generated at startup in about
-0.3 s) with Beer-Lambert absorption, a silver lining towards the sun, self-shadowing, sky ambient on the shaded sides,
-atmospheric haze with distance and wind drift. The sun's colour and the time of day tint the clouds automatically.
+`CloudLayer` ray-marches a layer of 3D noise that follows the earth's curvature (it bends down to the horizon instead
+of being a flat ceiling). The shape is a 128³ Perlin-Worley noise eroded by a 64³ Worley detail noise, with a 256²
+weather map for coverage and cloud type, all generated at startup (a few seconds, once per `Seed`). Lighting: Beer-Lambert
+absorption, multiple-scattering octaves (thick clouds stay bright inside), a dual-lobe phase function (silver lining
+towards the sun), the "powder" darkening of edges seen away from the sun, self-shadowing, sky light on the tops and light
+bounced from the ground on the bases, and haze with distance. The sun's colour and the time of day tint them.
+The same cloud field (`Shaders/cloud_field.glsl`) casts the shadows on the ground, the volumetric fog's shade and the
+sun's shafts.
 
 - Shape: `Coverage`, `Density`, `Altitude` and `Thickness` (metres), `ShapeSize`, `DetailTiling`, `DetailStrength`, `Seed`.
-- Randomness: a seeded weather noise map makes some areas clear, others overcast, with small puffs next to tall towers
+- Cloud type: `CloudType`, 0 = flat stratus sheet, 0.5 = stratocumulus, 1 = towering cumulus (0.75 default).
+- Randomness: a seeded weather map makes some areas clear, others overcast, mixes flat sheets with tall towers
   (`Variation`, 0 = uniform, 0.6 default; `WeatherSize`, metres per weather pattern). The shapes also slowly boil and
   change over time (`Evolution`, 0 = frozen). Change `Seed` for a different sky.
 - Motion: `WindDirection`, `WindSpeed`. Light: `SunIntensity`, `AmbientIntensity`, `Anisotropy`, `Tint`, `Haze`.
-- Quality: `Steps` (default 32), `LightSteps` (5), `MaxDistance`. `Enabled = false` hides them.
-- Limits: a flat slab (no planet curvature, so none below the horizon), no cloud shadows on the ground, and sampling
-  noise is hidden only by blur and dithering (there is no temporal accumulation).
+- Quality: `Steps` (32, looking straight up), `MaxSteps` (96, for long grazing rays near the horizon), `LightSteps` (6),
+  `MaxDistance` (100 km). `HalfResolution` (on) marches the main view's clouds at half resolution with a new jitter every
+  frame and blends the frames together, reprojected as the camera turns (`TemporalBlend`, weight of the new frame,
+  0.12): about four times cheaper and free of grain. Water mirrors and reflection probes march their own, smaller images.
+  `Enabled = false` hides them.
+- Limits: the layer cannot be seen from above (the camera stays below the cloud tops), and very fast camera turns can
+  leave a frame or two of softer clouds while the accumulation catches up.
 
 ## Water
 
@@ -1027,6 +1037,7 @@ post.Remove(someEffect);
 | `TaaEffect` | HDR | `Blend Clip JitterScale` (temporal anti-aliasing: sub-pixel camera jitter + reprojected history; no velocity buffer, so moving objects can ghost slightly; on by default, FXAA is off) |
 | `MotionBlurEffect` | HDR | `Intensity MaxBlur Samples` (smears the image along the camera's motion, scaled to a 60 fps frame; moving objects are not tracked; off in the editor) |
 | `LensFlareEffect` | HDR | `Intensity Ghosts Dispersal Chroma Halo HaloRadius Streak Glow` (ghosts, halo, streak and glow when the sun is in view; tinted by the sun, hidden by objects in front of it, gone in a storm or at night) |
+| `SsgiEffect` | HDR | `Radius Intensity Thickness ColorBleed Rays Steps MaxBrightness FadeStart FadeEnd BlurSharpness` (screen-space global illumination: light bounced between visible surfaces, gathered by rays marched in the depth buffer, blurred depth-aware; runs after SSR and before SSAO and TAA; only sees what is on screen) |
 | `SsaoEffect` | HDR | `Radius Intensity Power Bias FadeStart FadeEnd Blur BlurSharpness` (ambient occlusion from the depth buffer, depth-aware blur; runs before fog) |
 | `SsrEffect` | HDR | `MaxDistance Thickness Intensity Steps FadeStart FadeEnd` (screen-space reflections: glossy / metallic surfaces reflect what is on screen, from their Metallic and Roughness; a miss keeps the sky / probe reflection; must stay first in the chain) |
 | `ContactShadowsEffect` | HDR | `Length Thickness Intensity Steps FadeStart FadeEnd` (short screen-space ray towards the sun: small sharp shadows under rocks, stems, props; fades with distance and at sunset; runs after SSAO) |
@@ -1072,3 +1083,48 @@ the effect on frames where it has nothing to do.
 - MSAA (4x) renders into an offscreen HDR target and is resolved before tone mapping; it falls back to no AA if
   the driver cannot create it.
 - The skybox is drawn after opaque and before transparent objects so blended surfaces show the sky behind them.
+
+
+## Animation projects (Sequenceur and Render)
+
+Pick **Animation** in the launcher's *New project* tab (or `--new-project <folder> <name> --animation`). The project holds
+a single script, `assets/Scripts/Sequenceur.cs`, and the editor adds an invisible **Sequenceur** object that carries it.
+`infos.json` stores `"Type": "Animation"`; projects without a type are games.
+
+```csharp
+public class Sequenceur : Sequencer
+{
+    public override void Animate(float t)          // once per frame, t = seconds into the film
+    {
+        Shoot(new Vector3(MathF.Sin(t) * 9f, 3f, MathF.Cos(t) * 9f), new Vector3(0f, 1.2f, 0f), fov: 55f);
+        Game.Find("Ball")!.Position = new Vector3(0f, 1f + MathF.Abs(MathF.Sin(t * 3f)), 0f);
+    }
+}
+```
+
+`Sequencer` (the base class) provides `Time`, `Progress` (0..1), `FrameCount`, `IsRendering`, `Smooth(t, from, to)`,
+`Path(t, (time, Vector3)...)` and `Shoot(position, target, fov)`. Its public fields are the render settings, edited in the
+Sequenceur object's Inspector:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `Duration` | 8 | length of the film in seconds |
+| `Fps` | 30 | frames per second |
+| `Width`, `Height` | 1920, 1080 | size of the video |
+| `Samples` | 8 | times each frame is drawn and averaged (temporal anti-aliasing, GI and cloud noise converge) |
+| `SuperSampling` | 1 | 2 draws at twice the size and shrinks it with a Lanczos filter (4x slower) |
+| `Crf` | 14 | h264 quality (0 lossless, 18 visually lossless, 28 small) |
+| `Output` | render.mp4 | file name, written to the project's `renders/` folder |
+| `Loop` | true | while previewing with Play: restart at the end |
+
+**Play** previews in real time (the clock follows the frame rate). **Render** stops Play, then for every film frame steps
+the world by exactly `1/Fps` second (so the result never depends on how slow the drawing is), draws it `Samples` times at
+`Width*SuperSampling` x `Height*SuperSampling` with adaptive quality off, quality 0 and denser SSGI / SSR rays, reads the
+pixels back and pipes them to `ffmpeg` (`libx264`, `yuv420p`, `+faststart`). A progress panel shows the last frame, the
+elapsed and remaining time; **Esc** or *Cancel* stops it. The scene is restored afterwards, as after Stop.
+
+ffmpeg is looked up in `SOLCITE_FFMPEG`, next to the editor (`ffmpeg` or `ffmpeg/ffmpeg`), then on the PATH. Without it the
+frames are written as PNG files in `renders/<name>_frames/`, with the command that turns them into a video.
+Headless: `dotnet run --project SolciteEngine -c Editor -- --editor --project Project-Film --render` renders and exits.
+Limits: motion blur sees no motion between the samples of one frame, and a script that uses the real clock or random numbers
+without a seed gives a different film each time.

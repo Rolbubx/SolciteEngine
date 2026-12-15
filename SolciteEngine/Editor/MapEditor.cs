@@ -100,7 +100,10 @@ public sealed partial class MapEditor : IDisposable
         if (Paths == null)
             Say("No project is open: scripts and the map cannot be saved.", error: true);
         else
+        {
             CompileScripts(announceSuccess: false);
+            EnsureSequencer();
+        }
 
         Say("Editor ready. Drop .fbx/.gltf/.glb/.obj files onto the window, or drag shapes from the Project panel (bottom). The Hierarchy lists everything in the scene.");
     }

@@ -46,51 +46,16 @@ uniform float uSkyShare;       // how bright the thin air's beams are next to th
 // clouds cast the big shafts (same cloud field as sky.frag)
 uniform bool uCloudShadows;
 uniform bool uCloudShafts;
-uniform sampler3D uCloudShape;
-uniform float uCloudMin;
-uniform float uCloudMax;
-uniform float uCloudStorm;
-uniform float uCloudCoverage;
-uniform float uCloudDensity;
-uniform float uCloudShapeScale;
-uniform vec3 uCloudOffset;
-uniform sampler2D uCloudWeather;
-uniform float uCloudTime;
-uniform float uCloudEvolution;
-uniform float uCloudWeatherScale;
-uniform float uCloudVariation;
 
 const float PI = 3.14159265;
 const int SKY_STEPS = 12;
 
-float cloudWeather(vec2 xz)
-{
-    vec2 uv = xz * uCloudWeatherScale;
-    float t = uCloudTime * uCloudEvolution * 0.0004;
-    float a = texture(uCloudWeather, uv + vec2(t, t * 0.6)).a;
-    float b = texture(uCloudWeather, uv * 1.73 + vec2(-t * 0.8, t * 1.1) + 0.37).a;
-    return clamp(a * 0.65 + b * 0.35, 0.0, 1.0);
-}
+#include "cloud_field.glsl"
 
-vec3 cloudEvolve() { return vec3(0.0, uCloudTime * uCloudEvolution * 0.0015, 0.0); }
-
+// Coarse density of the cloud field (no erosion detail)
 float cloudDensity(vec3 p)
 {
-    float h = (p.y - uCloudMin) / (uCloudMax - uCloudMin);
-    if (h <= 0.0 || h >= 1.0) return 0.0;
-    float weather = cloudWeather(p.xz + uCloudOffset.xz);
-    float top = mix(1.0, 0.35 + 0.65 * weather, uCloudVariation);
-    float profile = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(top * 0.55, top, h));
-    float overcast = uCloudStorm * profile * 0.75;
-    vec3 q = (p + uCloudOffset) * uCloudShapeScale;
-    vec4 n = textureLod(uCloudShape, q + cloudEvolve(), 1.5);   // finer than the sky's shadows: thin gaps cut thin beams
-    float worleyFbm = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
-    float baseShape = clamp((n.r - 0.35) / 0.65, 0.0, 1.0);
-    float shape = baseShape * (0.4 + 0.6 * clamp(worleyFbm / 0.8, 0.0, 1.0));
-    float coverage = clamp(uCloudCoverage + (weather - 0.5) * 1.4 * uCloudVariation, 0.0, 1.0);
-    if (coverage <= 0.001) return overcast * uCloudDensity;
-    float density = (shape * profile - (1.0 - coverage)) / coverage;
-    return clamp(max(density, overcast), 0.0, 1.0) * uCloudDensity;
+    return cloudCoarse(p, p.y, 2.5) * uCloudDensity;
 }
 
 // How much sun gets through the clouds to p: three samples through the cloud deck along the sun's direction
@@ -104,7 +69,7 @@ float cloudSunVisibility(vec3 p)
     float od = 0.0;
     for (int i = 0; i < 3; ++i)
         od += cloudDensity(p + uSunDir * (t0 + ds * (float(i) + 0.5))) * ds;
-    return exp(-od * 0.006);
+    return exp(-od * CLOUD_SIGMA);
 }
 
 // 1 where the sun reaches p, 0 in an object's shadow (outside the shadow map: lit)

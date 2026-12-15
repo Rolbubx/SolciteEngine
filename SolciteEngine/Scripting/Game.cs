@@ -71,6 +71,9 @@ public sealed class Game
     /// <summary>Game seconds the last frame took (real seconds times <see cref="TimeScale"/>).</summary>
     public float DeltaTime { get; internal set; }
 
+    /// <summary>True while the editor's Render of an Animation project is running (the world then steps by exactly 1/fps per frame).</summary>
+    public bool IsRendering { get; internal set; }
+
     /// <summary>Real seconds the last frame took, ignoring <see cref="TimeScale"/> (for menus while the game is paused).</summary>
     public float UnscaledDeltaTime { get; internal set; }
 

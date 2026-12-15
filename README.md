@@ -12,7 +12,7 @@ it in C#, and ship a game that contains only the runtime it needs.
 - **Rendering**: physically based sky with volumetric clouds and image-based lighting (the sky lights and reflects on objects) and reflection probes (shiny surfaces reflect the real scene), sun with time of day, cascaded shadows, point and spot
   lights, FFT ocean water with reflections, instanced grass, rain, volumetric fog, decals (lit images and normal maps
   projected onto any surface), MSAA, frustum and occlusion culling.
-- **Post-processing**: SSAO, screen-space reflections, contact shadows, TAA, motion blur, lens flare, bloom, depth of field, sun shafts, FXAA, vignette, chromatic aberration, film grain, colour grading, and
+- **Post-processing**: SSAO, screen-space global illumination, screen-space reflections, contact shadows, TAA, motion blur, lens flare, bloom, depth of field, sun shafts, FXAA, vignette, chromatic aberration, film grain, colour grading, and
   your own effects and screen shaders.
 - **Materials**: metallic-roughness PBR (GGX, Fresnel) with glTF maps (metallic-roughness, occlusion, emissive), normal maps.
 - **Assets**: FBX, glTF/GLB, OBJ and DAE models (Assimp), PNG/JPG textures, WAV/MP3/OGG audio.
@@ -25,6 +25,10 @@ it in C#, and ship a game that contains only the runtime it needs.
   cross-fading, events and bone positions through the `Animator` script.
 - **Navigation**: a navigation mesh baked from the colliders (slopes, steps, headroom, agent radius), A* pathfinding with
   path smoothing, and a `NavMeshAgent` that walks to a destination around obstacles.
+- **Animation projects**: choose *Animation* when you create a project and the editor opens with a single script,
+  `Sequenceur.cs`, that moves the camera and objects over time. **Play** previews it; **Render** draws every frame slowly
+  (fixed 1/fps steps, higher resolution, several samples per frame, all effects at full quality) and writes an `.mp4`
+  (needs [ffmpeg](https://ffmpeg.org) on the PATH).
 - **Packages**: drop a `SolcitePackage_<name>.zip` on the editor to import shared scripts, shaders and assets.
 - **Projects**: each game is a self-contained folder with its scripts, assets and saved map.
 - **Lean shipping**: a built game contains the game and the engine runtime only, never the editor.
@@ -193,6 +197,9 @@ SolciteEngine/publish-game.ps1 -NoAot     # Windows: trimmed ReadyToRun single-f
 | `--frames N` | close after N frames (smoke tests) |
 | `--screenshot <file.png>` | with `--frames`: save the last frame |
 | `--camera x,y,z,tx,ty,tz` | fix the view (screenshots) |
+| `--new-project <folder> <name>` | the editor: create a project in `<folder>` and open it (with `--animation`: an Animation project) |
+| `--render` | the editor: render the open Animation project to `renders/*.mp4`, then close. Overrides: `--render-size 1280x720`, `--render-fps N`, `--render-seconds S`, `--render-samples N`, `--render-supersampling N` |
+| `--testroom` | a closed cubic test room (red / green / blue / white walls, a red and a green ball, one white light) for lighting tests; `--camera` still overrides the view |
 | `--novsync` | uncap the frame rate |
 | `--nosplash` | game: start without the start-up screen |
 | `--build-game` | editor: build the game like the Build window's button, then close (exit code 0 or 1) |

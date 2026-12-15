@@ -81,6 +81,9 @@ vec2 splashRipples(vec2 p, out float foam)
 const float CASCADE_SCALE = 0.37;
 const mat2 CASCADE_TURN = mat2(0.825336, 0.564642, -0.564642, 0.825336);
 const float DETAIL_WEIGHT = 0.2;   // the short-wave copy is lower, as shorter waves are on real water
+// Weight of the short waves in the per-pixel normal only (no geometry): higher than DETAIL_WEIGHT so the surface keeps
+// crisp small-scale relief instead of looking smooth. The heights below still use DETAIL_WEIGHT to match water.vert.
+const float NORMAL_DETAIL_WEIGHT = 0.32;
 
 // The wave normal, height and foam per pixel, from the FFT textures: the lighting does not depend on how many vertices
 // the tile has (distant tiles do not look faceted), and the mipmaps average away waves smaller than a pixel.
@@ -91,16 +94,50 @@ const float DETAIL_WEIGHT = 0.2;   // the short-wave copy is lower, as shorter w
 const mat2 MICRO_TURN = mat2(0.309017, -0.951057, 0.951057, 0.309017);   // -72 degrees
 const float MICRO_SCALE = 2.7;
 
+uniform float uSmallWaves;   // strength of the small chop riding on the big waves (0 = off)
+
+// Small waves on top of the FFT swell: a handful of short, crisp wave trains running in different directions around
+// the wind, each with sharpened crests (exp(sin - 1): narrow bright ridges and wide flat troughs, like real chop) and
+// bent by a slow noise so the crest lines wander instead of staying straight. Analytic slope, no geometry: the surface
+// stays smooth for the vertex shader but the reflections break into sharp, stretched streaks. Waves too fine for a
+// pixel fade out (footprint = metres per pixel) so nothing shimmers in the distance.
+vec2 smallWaves(vec2 xz, float t, float footprint)
+{
+    vec2 wind = normalize(uWind + 1e-5);
+    vec2 warp = (texture(uRippleMap, xz * 0.09 + wind * t * 0.01).rg - 0.5) * 2.0;
+    vec2 slope = vec2(0.0);
+    // angle off the wind (rad), wave number (rad/m), speed (rad/s), slope amplitude
+    const vec4 W0 = vec4( 0.00, 5.2, 2.6, 0.115);
+    const vec4 W1 = vec4( 0.55, 7.9, 3.2, 0.095);
+    const vec4 W2 = vec4(-0.70, 11.5, 3.9, 0.080);
+    const vec4 W3 = vec4( 1.15, 16.0, 4.6, 0.060);
+    const vec4 W4 = vec4(-1.30, 23.0, 5.5, 0.045);
+    const vec4 WV[5] = vec4[5](W0, W1, W2, W3, W4);
+    for (int i = 0; i < 5; ++i)
+    {
+        vec4 w = WV[i];
+        float c = cos(w.x), sn = sin(w.x);
+        vec2 d = vec2(c * wind.x - sn * wind.y, sn * wind.x + c * wind.y);
+        float k = w.y;
+        float fade = 1.0 - smoothstep(0.25, 0.7, k * footprint);
+        if (fade <= 0.0) continue;
+        float phase = dot(d, xz) * k + dot(warp, vec2(1.3, -0.9)) * (1.6 + 0.2 * float(i)) + t * w.z + float(i) * 1.7;
+        float ridge = exp(sin(phase) - 1.0);            // sharp crest, wide trough
+        slope += d * (ridge * cos(phase) * w.w * 2.2) * fade;
+    }
+    return slope * uSmallWaves;
+}
+
 vec3 waveNormal(vec2 xz, out float height, out float foam)
 {
     vec2 largeUv = (CASCADE_TURN * (xz * CASCADE_SCALE) + 0.5 * uPatchSize) / uPatchSize;
     vec2 detailUv = xz / uPatchSize;
     vec2 microUv = (MICRO_TURN * (xz * MICRO_SCALE) + 0.25 * uPatchSize) / uPatchSize;
     vec2 slopeLarge = transpose(CASCADE_TURN) * texture(uOceanSlope, largeUv).rg * CASCADE_SCALE;   // chain rule
-    vec2 slopeDetail = texture(uOceanSlope, detailUv).rg * DETAIL_WEIGHT;
+    vec2 slopeDetail = texture(uOceanSlope, detailUv).rg * NORMAL_DETAIL_WEIGHT;
     // Fades out with distance (and in its mip levels) where it could only shimmer.
-    float microFade = exp(-length(uViewPos - vWorldPos) * 0.035);
-    vec2 slopeMicro = transpose(MICRO_TURN) * texture(uOceanSlope, microUv).rg * DETAIL_WEIGHT * microFade;
+    float microFade = exp(-length(uViewPos - vWorldPos) * 0.025);
+    vec2 slopeMicro = transpose(MICRO_TURN) * texture(uOceanSlope, microUv).rg * NORMAL_DETAIL_WEIGHT * microFade;
     vec4 large = texture(uOceanDisplacement, largeUv);
     vec4 detail = texture(uOceanDisplacement, detailUv);
     height = (large.r + detail.r * DETAIL_WEIGHT) / (uWaveHeight * 1.2);
@@ -108,6 +145,8 @@ vec3 waveNormal(vec2 xz, out float height, out float foam)
     // The same slow wind patches as the ripples: some areas choppier than others, ripples on or off.
     float gust = 0.45 + 1.1 * smoothstep(0.25, 0.75, texture(uRippleMap, xz * 0.011 + normalize(uWind + 1e-5) * uTime * 0.0048).a);
     vec2 slope = slopeLarge + slopeDetail + slopeMicro * gust;
+    // The small waves ride the big ones: stronger in the gusty patches, a little tamer on the steepest swell.
+    slope += smallWaves(xz, uTime, length(fwidth(xz))) * (0.6 + 0.8 * gust) / (1.0 + 0.5 * dot(slopeLarge, slopeLarge) * 20.0);
     return normalize(vec3(-slope.x, 1.0, -slope.y));
 }
 
@@ -326,7 +365,7 @@ void main()
     float sparkleShininess = uShininess * 8.0;
     float sparkle = pow(NdotH, sparkleShininess) * (sparkleShininess + 8.0) / (8.0 * 3.14159265) * nearDetail * uSparkle;
     float sunUp = smoothstep(0.0, 0.08, uSunDir.y);
-    color += uSunColor * (glint * 0.25 + sparkle * 0.06) * uSpecularStrength * sunUp;
+    color += uSunColor * (glint * 0.4 + sparkle * 0.12) * uSpecularStrength * sunUp;
 
     // Light through the waves: looking towards a low sun, the thin crests glow with the shallow colour.
     float towardsSun = pow(clamp(dot(V, -normalize(uSunDir + N * 0.6)), 0.0, 1.0), 4.0);

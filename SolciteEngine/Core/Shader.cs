@@ -72,7 +72,7 @@ public sealed class Shader : IDisposable
     /// A shader file's text, with every line <c>#include "other.glsl"</c> replaced by that file (next to it), so two
     /// shaders can share code.
     /// </summary>
-    private static string ReadSource(string path)
+    internal static string ReadSource(string path)
     {
         var lines = File.ReadAllLines(path);
         for (int i = 0; i < lines.Length; i++)
