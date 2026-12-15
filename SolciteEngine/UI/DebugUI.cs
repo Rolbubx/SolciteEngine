@@ -613,6 +613,7 @@ public sealed class DebugUI : IDisposable
                 g.Slider("Direction spread", water.DirectionSpread, 0f, 90f, v => water.DirectionSpread = v, "0");
                 g.Slider("Speed", water.Speed, 0f, 4f, v => water.Speed = v);
                 g.Slider("Ripple strength", water.RippleStrength, 0f, 2f, v => water.RippleStrength = v);
+                g.Slider("Small waves", water.SmallWaves, 0f, 3f, v => water.SmallWaves = v);
                 g.Slider("Ripple scale", water.RippleScale, 0.05f, 2f, v => water.RippleScale = v);
 
                 g.SeparatorText("Look");

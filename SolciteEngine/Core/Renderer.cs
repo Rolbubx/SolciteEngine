@@ -480,6 +480,7 @@ public sealed class Renderer : IDisposable
             shader.SetFloat("uPatchSize", ocean.PatchSize);
             shader.SetFloat("uOceanTexel", ocean.PatchSize / OceanWaves.N);
             shader.SetFloat("uWaveHeight", MathF.Max(water.WaveHeight, 1e-4f));
+            shader.SetFloat("uSmallWaves", water.SmallWaves);
             var splashes = water.Splashes;
             for (int i = 0; i < splashes.Length; i++) shader.SetVector4(SplashFields[i], splashes[i]);
             shader.SetFloat("uRain", scene.RainAmount);

@@ -107,6 +107,12 @@ public sealed class Water : IDisposable
 
     // ---- small ripples ---------------------------------------------------------------------------
 
+    /// <summary>
+    /// Strength of the small, crisp waves riding on the big ones (they break the reflections into sharp streaks;
+    /// 0 = only the big FFT waves and the ripple layers).
+    /// </summary>
+    public float SmallWaves { get; set; } = 1f;
+
     /// <summary>Strength of the fine surface ripples (they bend reflections and highlights).</summary>
     public float RippleStrength { get; set; } = 0.8f;
 
