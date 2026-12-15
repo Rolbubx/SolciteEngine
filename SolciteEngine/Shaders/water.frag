@@ -81,6 +81,9 @@ vec2 splashRipples(vec2 p, out float foam)
 const float CASCADE_SCALE = 0.37;
 const mat2 CASCADE_TURN = mat2(0.825336, 0.564642, -0.564642, 0.825336);
 const float DETAIL_WEIGHT = 0.2;   // the short-wave copy is lower, as shorter waves are on real water
+// Weight of the short waves in the per-pixel normal only (no geometry): higher than DETAIL_WEIGHT so the surface keeps
+// crisp small-scale relief instead of looking smooth. The heights below still use DETAIL_WEIGHT to match water.vert.
+const float NORMAL_DETAIL_WEIGHT = 0.32;
 
 // The wave normal, height and foam per pixel, from the FFT textures: the lighting does not depend on how many vertices
 // the tile has (distant tiles do not look faceted), and the mipmaps average away waves smaller than a pixel.
@@ -97,10 +100,10 @@ vec3 waveNormal(vec2 xz, out float height, out float foam)
     vec2 detailUv = xz / uPatchSize;
     vec2 microUv = (MICRO_TURN * (xz * MICRO_SCALE) + 0.25 * uPatchSize) / uPatchSize;
     vec2 slopeLarge = transpose(CASCADE_TURN) * texture(uOceanSlope, largeUv).rg * CASCADE_SCALE;   // chain rule
-    vec2 slopeDetail = texture(uOceanSlope, detailUv).rg * DETAIL_WEIGHT;
+    vec2 slopeDetail = texture(uOceanSlope, detailUv).rg * NORMAL_DETAIL_WEIGHT;
     // Fades out with distance (and in its mip levels) where it could only shimmer.
-    float microFade = exp(-length(uViewPos - vWorldPos) * 0.035);
-    vec2 slopeMicro = transpose(MICRO_TURN) * texture(uOceanSlope, microUv).rg * DETAIL_WEIGHT * microFade;
+    float microFade = exp(-length(uViewPos - vWorldPos) * 0.025);
+    vec2 slopeMicro = transpose(MICRO_TURN) * texture(uOceanSlope, microUv).rg * NORMAL_DETAIL_WEIGHT * microFade;
     vec4 large = texture(uOceanDisplacement, largeUv);
     vec4 detail = texture(uOceanDisplacement, detailUv);
     height = (large.r + detail.r * DETAIL_WEIGHT) / (uWaveHeight * 1.2);
@@ -326,7 +329,7 @@ void main()
     float sparkleShininess = uShininess * 8.0;
     float sparkle = pow(NdotH, sparkleShininess) * (sparkleShininess + 8.0) / (8.0 * 3.14159265) * nearDetail * uSparkle;
     float sunUp = smoothstep(0.0, 0.08, uSunDir.y);
-    color += uSunColor * (glint * 0.25 + sparkle * 0.06) * uSpecularStrength * sunUp;
+    color += uSunColor * (glint * 0.4 + sparkle * 0.12) * uSpecularStrength * sunUp;
 
     // Light through the waves: looking towards a low sun, the thin crests glow with the shallow colour.
     float towardsSun = pow(clamp(dot(V, -normalize(uSunDir + N * 0.6)), 0.0, 1.0), 4.0);

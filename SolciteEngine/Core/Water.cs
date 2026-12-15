@@ -88,13 +88,13 @@ public sealed class Water : IDisposable
     // ---- waves -----------------------------------------------------------------------------------
 
     /// <summary>How high the waves are, in metres (a typical crest; the highest ones reach about twice that).</summary>
-    public float WaveHeight { get; set; } = 0.07f;
+    public float WaveHeight { get; set; } = 0.18f;
 
     /// <summary>Length of the longest waves in metres (the FFT ocean adds every shorter wave down to a few centimetres).</summary>
     public float WaveLength { get; set; } = 5f;
 
     /// <summary>0 = smooth, rounded waves; 1 = sharp crests pushed sideways, with foam where they fold.</summary>
-    public float Choppiness { get; set; } = 0.4f;
+    public float Choppiness { get; set; } = 0.65f;
 
     /// <summary>Direction the wind blows the waves (x, z).</summary>
     public Vector2 WindDirection { get; set; } = new(1f, 0.4f);
@@ -108,7 +108,7 @@ public sealed class Water : IDisposable
     // ---- small ripples ---------------------------------------------------------------------------
 
     /// <summary>Strength of the fine surface ripples (they bend reflections and highlights).</summary>
-    public float RippleStrength { get; set; } = 0.5f;
+    public float RippleStrength { get; set; } = 0.8f;
 
     /// <summary>Ripple tiling per metre (higher = finer ripples).</summary>
     public float RippleScale { get; set; } = 0.4f;
@@ -136,7 +136,7 @@ public sealed class Water : IDisposable
     public float ReflectionScale { get; set; } = 0.75f;
 
     /// <summary>How much ripples distort the reflection.</summary>
-    public float ReflectionDistortion { get; set; } = 0.03f;
+    public float ReflectionDistortion { get; set; } = 0.045f;
 
     /// <summary>How much ripples distort what is seen through the water.</summary>
     public float RefractionStrength { get; set; } = 0.05f;
