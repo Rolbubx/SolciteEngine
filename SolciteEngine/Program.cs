@@ -265,12 +265,6 @@ static void BuildDemoScene(Window window)
     var moon = new GameObject(Primitives.Sphere(0.18f, 16), 0, 1.1f, 0) { Name = "Moon", Color = Color4.LightGray };
     crate.AddChild(moon); // child follows the crate's transform
 
-    var model = Model.TryLoad("Assets/Models/tree.obj")
-                ?? Model.TryLoad("Assets/Models/pyramid.obj")
-                ?? Model.FromMesh(Primitives.Cone(0.6f, 1.6f, 24));
-    var landmark = new GameObject(model, -4, 0, -4) { Name = "Model" };
-    landmark.UniformScale = 2f;
-
     var sphere = new GameObject(Primitives.Sphere(0.75f, 48), -2.5f, 0.75f, -1) { Name = "Sphere", Color = Color4.CornflowerBlue };
     sphere.Shininess = 128f;
     var cylinder = new GameObject(Primitives.Cylinder(0.5f, 1.4f, 32), 0.5f, 0.7f, -1) { Name = "Cylinder", Color = Color4.LimeGreen };
@@ -303,7 +297,7 @@ static void BuildDemoScene(Window window)
         scene.Add(marker);
     }
 
-    scene.Add(ground, crate, landmark, sphere, cylinder, torus, cone, player, gameCamera, glass, axes);
+    scene.Add(ground, crate, sphere, cylinder, torus, cone, player, gameCamera, glass, axes);
 
     // --- water: reflections, refraction, waves, foam and soft shores; every setting is a property ---------
     var lake = new Water(lakeX, waterLevel, lakeZ, 2f * lakeRadius, 2f * lakeRadius) { Name = "Lake" };

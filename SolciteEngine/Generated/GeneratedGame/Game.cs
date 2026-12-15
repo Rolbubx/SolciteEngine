@@ -211,7 +211,6 @@ namespace SolciteEngine.Generated.Scenes.Main
             Create002_Coollightmarker(scene);
             Create003_Ground(scene);
             Create004_Crate(scene);
-            Create005_Model(scene);
             Create006_Sphere(scene);
             Create007_Cylinder(scene);
             Create008_Torus(scene);
@@ -268,15 +267,6 @@ namespace SolciteEngine.Generated.Scenes.Main
             o4.Material.Color = new Color4(0.827451f, 0.827451f, 0.827451f, 1f);
             o3.AddChild(o4);
             scene.Add(o3);
-        }
-
-        /// <summary>Model</summary>
-        private static void Create005_Model(Scene scene)
-        {
-            var o5 = new GameObject(SolciteEngine.Utils.Assets.LoadModel("Assets/Game/Models/pyramid/pyramid.obj"), -4f, 0f, -4f)
-            { Name = "Model" };
-            o5.Scale = new Vector3(2f, 2f, 2f);
-            scene.Add(o5);
         }
 
         /// <summary>Sphere</summary>
