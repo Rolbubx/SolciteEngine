@@ -39,7 +39,7 @@ bool noSky = false, noShadow = false, noReflect = false, generated = false, test
 generated = true;   // the shipped game is the one the editor compiled (an empty scene is only a fallback)
 #endif
 int mcpPort = 0;   // --mcp [port]: the editor serves its MCP tools on this port (0 = off)
-string? startMenu = null, screenshot = null, startScene = null, projectFolder = null;
+string? startMenu = null, screenshot = null, startScene = null, projectFolder = null, collab = null;
 string? newProjectLocation = null, newProjectName = null;
 bool animationProject = false, renderOnStart = false;
 var renderOverrides = new SolciteEngine.Core.RenderOverrides();
@@ -70,10 +70,14 @@ for (int i = 1; i < argv.Length; i++)
     if (argv[i] == "--menu" && i + 1 < argv.Length)   // the editor: open a toolbar menu at start (works with --screenshot)
     {
         startMenu = argv[i + 1].Trim().TrimStart('-').ToLowerInvariant();
-        if (!new[] { "projects", "vcs", "settings", "build" }.Contains(startMenu)) { Log.Warn($"Unknown menu '{startMenu}'. Menus: projects, vcs, settings, build."); startMenu = null; }
+        if (!new[] { "projects", "vcs", "collab", "join", "settings", "mcp", "build" }.Contains(startMenu)) { Log.Warn($"Unknown menu '{startMenu}'. Menus: projects, vcs, collab, join, settings, mcp, build."); startMenu = null; }
     }
     if (argv[i] == "--mcp")   // the editor: MCP server on http://127.0.0.1:<port>/mcp (default 8765)
         mcpPort = i + 1 < argv.Length && int.TryParse(argv[i + 1], out int port) ? port : 8765;
+    if (argv[i] == "--collab-host")   // the editor: host a collaboration session at once: --collab-host [port [code]]
+        collab = "host " + string.Join(' ', argv.Skip(i + 1).TakeWhile(a => !a.StartsWith("--")).Take(3));
+    if (argv[i] == "--collab-join" && i + 3 < argv.Length)   // the editor: join one at once: --collab-join host[:port]|auto id passkey
+        collab = $"join {argv[i + 1]} {argv[i + 2]} {argv[i + 3]}";
     if (argv[i] == "--launcher") forceLauncher = true;   // show the project launcher even with --frames (screenshot tests)
     if (argv[i] == "--setup") forceSetup = true;   // the editor: run the first-launch setup again (checks, shader cache)
     if (argv[i] == "--update") update = true;   // check GitHub for a newer release, install it and restart
@@ -119,7 +123,7 @@ if (IsEditor && projectFolder != null)
 #endif
 
 
-using var window = new Window(IsEditor ? "SolciteEngine Editor" : "SolciteEngine", 1280, 720, maxFrames) { IsEditor = IsEditor, UncappedFps = noVsync, ScreenshotPath = screenshot, StartMenu = startMenu, McpPort = mcpPort };
+using var window = new Window(IsEditor ? "SolciteEngine Editor" : "SolciteEngine", 1280, 720, maxFrames) { IsEditor = IsEditor, UncappedFps = noVsync, ScreenshotPath = screenshot, StartMenu = startMenu, McpPort = mcpPort, CollabCommand = collab };
 #if !GAME
 window.ShowLauncher = showLauncher;
 window.RenderOnStart = renderOnStart;

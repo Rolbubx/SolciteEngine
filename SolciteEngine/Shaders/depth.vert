@@ -1,14 +1,18 @@
 layout(location = 0) in vec3 aPosition;
+layout(location = 2) in vec2 aUV;
 layout(location = 5) in vec4 aBoneIds;
 layout(location = 6) in vec4 aBoneWeights;
 
 uniform mat4 uLightSpace;
 uniform mat4 uModel;
 uniform bool uSkinned;
+uniform vec2 uUvScale;
+out vec2 vUv;
 uniform mat4 uBones[128];
 
 void main()
 {
+    vUv = aUV * uUvScale;
     vec4 position = vec4(aPosition, 1.0);
     if (uSkinned)
     {

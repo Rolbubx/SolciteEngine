@@ -24,6 +24,12 @@ public sealed class Material
     /// </summary>
     public float Roughness { get; set; } = -1f;
 
+    /// <summary>
+    /// How much this surface mirrors the objects that have <see cref="GameObject.CastReflection"/> ticked: 0 = not at all,
+    /// 1 = a mirror. -1 (the default) = automatic, from <see cref="Metallic"/> and <see cref="Roughness"/>.
+    /// </summary>
+    public float Reflection { get; set; } = -1f;
+
     /// <summary>Light the surface gives off by itself (sRGB), multiplied with <see cref="EmissiveMap"/> when there is one.</summary>
     public Color4 Emissive { get; set; } = new(0f, 0f, 0f, 1f);
 

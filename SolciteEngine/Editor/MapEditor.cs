@@ -290,6 +290,12 @@ public sealed partial class MapEditor : IDisposable
             return;
         }
 
+        if (_editingColliders)
+        {
+            PickCollisionShape(ray);   // only the collision shapes can be picked and dragged here
+            return;
+        }
+
         var hit = Scene.Raycast(ray.Origin, ray.Direction, out float hitDistance);
         if (PickWater(ray, out float waterDistance) is { } water && (hit == null || waterDistance < hitDistance))
         {
@@ -536,6 +542,7 @@ public sealed partial class MapEditor : IDisposable
     public void Update(float deltaTime)
     {
         _mcp?.Pump();
+        TickCollab(deltaTime);
 
         bool captured = _window.CursorState == CursorState.Grabbed;
         bool leftDown = _window.MouseState.IsButtonDown(MouseButton.Left);
@@ -604,6 +611,7 @@ public sealed partial class MapEditor : IDisposable
     public void Play()
     {
         if (Playing) return;
+        LeaveColliderEditing();
         _snapshot.Clear();
         _existedAtPlay.Clear();
         _playedScenes.Clear();
@@ -764,14 +772,35 @@ public sealed partial class MapEditor : IDisposable
         }
 
         var mesh = item.Make!();
-        var obj = new GameObject(mesh, position + new Vector3(0f, -mesh.Bounds.Min.Y, 0f))
+        // A decal's box is centred on the surface it lands on; everything else stands on the point
+        var obj = new GameObject(mesh, item.Kind == "decal" ? position : position + new Vector3(0f, -mesh.Bounds.Min.Y, 0f))
         {
             Name = ModelImporter.UniqueName(Scene, item.Name),
         };
+        if (item.Kind == "puddle") MakePuddle(obj);
+        else if (item.Kind == "decal") MakeDecal(obj);
+        else if (_editingColliders) MakeCollisionShape(obj);
         Scene.Add(obj);
         Selected = obj;
         Say($"Added {obj.Name}.");
         return obj;
+    }
+
+    /// <summary>A puddle marker: no collision or shadow, and the component that wets the ground it touches.</summary>
+    private static void MakePuddle(GameObject obj)
+    {
+        obj.Collision = CollisionMode.None;
+        obj.CastShadow = false;
+        obj.AddScript<Scripting.Puddle>();
+    }
+
+    /// <summary>A decal box: 1 m square, half a metre deep, no collision or shadow, and the component that projects the image.</summary>
+    private static void MakeDecal(GameObject obj)
+    {
+        obj.Collision = CollisionMode.None;
+        obj.CastShadow = false;
+        obj.Scale = new Vector3(1f, 0.5f, 1f);
+        obj.AddScript<Scripting.Decal>();
     }
 
     /// <summary>A primitive with a Rigidbody, a little above the point in front of the camera: press Play and it falls.</summary>
@@ -1006,7 +1035,7 @@ public sealed partial class MapEditor : IDisposable
         Say($"Dug a basin under '{water.Name}'.");
     }
 
-    private Terrain? TerrainUnder(Vector3 point) => Scene.Terrains.FirstOrDefault(t =>
+    private Terrain? TerrainUnder(Vector3 point) => Scene.Terrains.FirstOrDefault(t => !t.Object.IsCollisionShape &&
         MathF.Abs(point.X - t.Object.Position.X) <= t.Width * 0.5f && MathF.Abs(point.Z - t.Object.Position.Z) <= t.Depth * 0.5f);
 
     /// <summary>Lowers (or lifts) the object until its bottom touches the first surface below it.</summary>
@@ -1027,6 +1056,7 @@ public sealed partial class MapEditor : IDisposable
     public void Dispose()
     {
         Settings.Save(Paths);
+        EndCollab("Collaboration stopped: the editor is closing.");
         _mcp?.Dispose();
         Scripts.Dispose();
         // The open scene is disposed by the window, the others here. Gizmo, markers and ring are objects of the open scene.

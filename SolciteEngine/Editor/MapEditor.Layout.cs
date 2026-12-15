@@ -12,6 +12,7 @@ namespace SolciteEngine.Editor;
 public sealed partial class MapEditor
 {
     private const float ToolbarHeight = 52f;
+    private UiRect _projectsAnchor;   // the Projects button: the Join project popup opens from there too
     private const float SplitterThickness = 6f;
 
     private static readonly string[] LeftTabs = { "Hierarchy", "UI" };
@@ -93,6 +94,7 @@ public sealed partial class MapEditor
         g.Splitter("bottom", new UiRect(bottom.X, bottom.Y - SplitterThickness * 0.5f, bottom.Width, SplitterThickness), false, ref _bottomHeight, 120f, size.Y * 0.6f, -1f);
 
         DrawViewportOverlay();
+        DrawCollabOverlay();
         DrawBuildWindow();
         DriveBuildAndExit();
         DrawUiSelection();
@@ -166,13 +168,45 @@ public sealed partial class MapEditor
         g.Tooltip("Snap moves, rotations and scales to the steps set in Settings.");
 
         g.SameLine();
+        var renderer = _window.Renderer;
+        if (g.IconTextButton(IconKind.Eye, renderer.View == Core.DebugView.Final ? "View" : renderer.View.ToString(), 120f))
+            g.TogglePopup("##debugview", g.LastItemRect);
+        g.Tooltip("Debug view: choose what to render (F6 / Shift+F6 to cycle).");
+        if (g.BeginPopup("##debugview", 160f, 260f))
+        {
+            foreach (var view in Enum.GetValues<Core.DebugView>())
+            {
+                if (g.Selectable(view.ToString(), view == renderer.View))
+                {
+                    renderer.View = view;
+                    g.CloseCurrentPopup();
+                }
+            }
+            g.EndPopup();
+        }
+
+        g.SameLine();
         if (g.IconButton(IconKind.Folder, "projects") || WantsMenu("projects")) g.TogglePopup("##projects", g.LastItemRect);
         g.Tooltip(Paths != null ? $"Project: {Paths.Name}" : "Projects");
+        _projectsAnchor = g.LastItemRect;
+        if (WantsMenu("join")) g.TogglePopup("##joinproject", _projectsAnchor);
         DrawProjectPopup();
+        DrawJoinPopup();
+
 
         g.SameLine();
         if (Vcs is { } vcs && (g.IconButton(IconKind.ArrowUp, "vcs") || WantsMenu("vcs"))) { vcs.Refresh(); g.TogglePopup("##vcs", g.LastItemRect); }
         if (Vcs != null) { g.Tooltip("Version control (git / GitHub)"); DrawVersionControlPopup(); }
+
+        g.SameLine();
+        if (g.IconButton(IconKind.Cloud, "collab", active: _net != null) || WantsMenu("collab")) g.TogglePopup("##collab", g.LastItemRect);
+        g.Tooltip(_net == null ? "Collaboration: edit the scene together, live" : $"Collaboration: {_collabPeers.Count + 1} editing");
+        DrawCollabPopup();
+
+        g.SameLine();
+        if (g.IconButton(IconKind.Code, "mcp", active: _mcp != null) || WantsMenu("mcp")) g.TogglePopup("##mcp", g.LastItemRect);
+        g.Tooltip(_mcp == null ? "MCP server: let an AI client drive the editor" : $"MCP server running on port {_mcp.Port}");
+        DrawMcpPopup();
 
         g.SameLine();
         if (g.IconButton(IconKind.Gear, "settings") || WantsMenu("settings")) g.TogglePopup("##settings", g.LastItemRect);
@@ -204,6 +238,14 @@ public sealed partial class MapEditor
                       "the map is saved only by Compile.", dim: true);
         g.Spacing(4f);
         if (g.Button("Switch project...", 0f, ButtonStyle.Primary)) SwitchProject();
+
+        g.SeparatorText("Collaborate");
+        g.TextWrapped("Join a project someone else is hosting, with their Project ID and passkey.", dim: true);
+        if (g.Button(_net != null || _finding != null ? "Join project... (in a session)" : "Join project..."))
+        {
+            g.CloseCurrentPopup();
+            g.TogglePopup("##joinproject", _projectsAnchor);
+        }
         g.EndPopup();
     }
 
@@ -265,6 +307,8 @@ public sealed partial class MapEditor
         if (g.Checkbox("Auto-compile on save", ref autoCompile)) Settings.AutoCompile = autoCompile;
         bool lightMode = Settings.LightMode;
         if (g.Checkbox("Light mode", ref lightMode)) Settings.LightMode = lightMode;
+
+        DrawCollisionSetting();
 
         g.SeparatorText("Snapping");
         g.Drag("Move step", Settings.MoveSnap, 0.05f, v => { Settings.MoveSnap = v; ApplySnapSettings(); }, 0.01f, 100f);
@@ -535,7 +579,7 @@ public sealed partial class MapEditor
         var front = _window.Camera.Position + _window.Camera.Front * 6f;
 
         g.SeparatorText("3D object");
-        foreach (var item in Primitives)
+        foreach (var item in Primitives.Where(i => i.Kind == "primitive"))
             if (g.MenuItem(item.Name + "##create", icon: item.Name == "Sphere" ? IconKind.Sphere : IconKind.Cube)) Spawn(item, front);
 
         g.SeparatorText("World");
@@ -543,10 +587,19 @@ public sealed partial class MapEditor
         if (g.MenuItem("Spot light", icon: IconKind.Light)) AddSpotLight();
         if (g.MenuItem("Reflection probe", icon: IconKind.Sphere)) AddReflectionProbe();
         if (g.MenuItem("Water (lake)", icon: IconKind.Water)) AddWater();
+        if (g.MenuItem("Puddle##world", icon: IconKind.Water)) Spawn(Primitives.First(i => i.Kind == "puddle"), front);
+        if (g.MenuItem("Decal##world", icon: IconKind.Image))
+        {
+            // On whatever the camera looks at (a decal in mid-air shows nothing), else 6 m ahead
+            var camera = _window.Camera;
+            var spot = Scene.Raycast(camera.Position, camera.Front, out float hit) != null && hit < 200f
+                ? camera.Position + camera.Front * hit : front;
+            Spawn(Primitives.First(i => i.Kind == "decal"), spot);
+        }
         if (g.MenuItem("Terrain", "T", icon: IconKind.Terrain))
         {
             // One terrain per scene: create it if there is none, otherwise pick it up for sculpting.
-            if (Scene.Terrains.FirstOrDefault() is { } existing)
+            if (Scene.Terrains.FirstOrDefault(t => !t.Object.IsCollisionShape) is { } existing)
             {
                 Selected = existing.Object;
                 Tool = EditorTool.Terrain;
@@ -583,6 +636,11 @@ public sealed partial class MapEditor
         if (UiMode)
         {
             DrawUiProperties();
+            return;
+        }
+        if (_editingColliders && !Playing)
+        {
+            DrawColliderPanel();
             return;
         }
         if (Tool == EditorTool.Terrain && !Playing)
@@ -762,7 +820,9 @@ public sealed partial class MapEditor
         DrawPrefabSection(obj);
 
         g.SeparatorText("Collision");
-        g.Choose("Mode", obj.Collision, v => obj.Collision = v);
+        g.Choose("Mode", obj.OwnCollision, v => obj.Collision = v);
+        if (Scene.CustomCollisions && !obj.IsCollisionShape)
+            g.Check("Keep with your collisions", obj.KeepCollision, v => obj.KeepCollision = v);
         if (obj.Model.SourcePath != null) g.TextDim($"Imported from {Path.GetFileName(obj.Model.SourcePath)}");
 
         g.SeparatorText("Scripts");

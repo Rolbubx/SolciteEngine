@@ -62,9 +62,13 @@ public static class ObjectsExporter
         if (!obj.Visible) flags.Add("Visible = false");
         if (!obj.CastShadow) flags.Add("CastShadow = false");
         if (!obj.ReceiveShadow) flags.Add("ReceiveShadow = false");
+        if (!obj.ReceiveDecals) flags.Add("ReceiveDecals = false");
+        if (obj.CastReflection) flags.Add("CastReflection = true");
         if (obj.Wireframe) flags.Add("Wireframe = true");
         if (!obj.CullFace) flags.Add("CullFace = false");
-        if (obj.Collision != CollisionMode.Mesh) flags.Add($"Collision = {Literal(obj.Collision)}");
+        if (obj.OwnCollision != CollisionMode.Mesh) flags.Add($"Collision = {Literal(obj.OwnCollision)}");
+        if (obj.IsCollisionShape) flags.Add("IsCollisionShape = true");
+        if (obj.KeepCollision) flags.Add("KeepCollision = true");
         w.Line("{ " + string.Join(", ", flags) + " };");
 
         if (obj.EulerAngles != Vector3.Zero) w.Line($"{v}.EulerAngles = {V3(obj.EulerAngles)};");
@@ -91,7 +95,8 @@ public static class ObjectsExporter
             w.Line($"{v}.AddScript(new global::{type.FullName!.Replace('+', '.')}");
             object? scriptDefaults = null;
             try { scriptDefaults = Activator.CreateInstance(type); } catch (MissingMethodException) { }
-            w.Initializer(script, scriptDefaults, closing: ");");
+            if (script is Scripting.Decal decal) WriteDecal(context, w, obj, decal, scriptDefaults);
+            else w.Initializer(script, scriptDefaults, closing: ");");
         }
 
         foreach (var child in obj.Children)
@@ -124,6 +129,31 @@ public static class ObjectsExporter
             string? shipped = context.Assets.ShipFile(path, "Textures");
             if (shipped != null) w.Line($"{v}.SetShaderTexture({Str(name)}, {Str(shipped)});");
             else context.Warnings.Add($"'{obj.Name}': shader texture '{path}' not found, so it was left out.");
+        }
+    }
+
+    /// <summary>A decal's settings, with its images shipped into Assets/Textures and the game's paths to them written instead.</summary>
+    private static void WriteDecal(ExportContext context, CodeWriter w, GameObject obj, Scripting.Decal decal, object? defaults)
+    {
+        string texture = decal.Texture, normalMap = decal.NormalMap;
+        try
+        {
+            decal.Texture = Ship(texture);
+            decal.NormalMap = Ship(normalMap);
+            w.Initializer(decal, defaults, closing: ");");
+        }
+        finally
+        {
+            decal.Texture = texture;
+            decal.NormalMap = normalMap;
+        }
+
+        string Ship(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            if (context.Assets.ShipFile(path.Trim(), "Textures") is { } shipped) return shipped;
+            context.Warnings.Add($"'{obj.Name}': decal image '{path}' not found, so it was left out.");
+            return "";
         }
     }
 

@@ -7,7 +7,7 @@ namespace SolciteEngine.Effects;
 
 /// <summary>
 /// Screen-space reflections: smooth and metallic surfaces (floors, polished props, wet ground) reflect the objects
-/// that are on screen. A ray is marched through the depth buffer along the mirrored view direction; where it hits
+/// on screen that have <see cref="GameObject.CastReflection"/> ticked. A ray is marched through the depth buffer along the mirrored view direction; where it hits
 /// something, that pixel's colour is blended in. Where it finds nothing (sky, off screen) the reflection the lit shader
 /// already drew (sky light or reflection probe) stays. How reflective a surface is comes from its Metallic and
 /// Roughness: the lit shader leaves it in the alpha of the HDR image, so this effect has to run first in the chain
@@ -33,7 +33,7 @@ public sealed class SsrEffect : PostEffect
     public float FadeStart { get; set; } = 40f;
     public float FadeEnd { get; set; } = 100f;
 
-    public override bool ShouldRun(PostContext context) => Intensity > 0f;
+    public override bool ShouldRun(PostContext context) => Intensity > 0f && context.ReflectionCasterTexture != 0;
 
     public override void Apply(PostContext context, int input)
     {
@@ -46,6 +46,7 @@ public sealed class SsrEffect : PostEffect
         _shader.Use();
         _shader.SetInt("uInput", 0);
         _shader.SetInt("uDepth", 1);
+        _shader.SetInt("uCasters", 2);
         _shader.SetVector2("uTexel", new Vector2(1f / context.Width, 1f / context.Height));
         _shader.SetMatrix4("uViewProj", viewProj);
         _shader.SetMatrix4("uInvViewProj", Matrix4.Invert(viewProj));
@@ -58,6 +59,7 @@ public sealed class SsrEffect : PostEffect
         _shader.SetFloat("uFadeStart", FadeStart);
         _shader.SetFloat("uFadeEnd", FadeEnd);
         _shader.SetInt("uSteps", Math.Clamp(Steps, 4, 96));
+        context.BindTexture(TextureUnit.Texture2, context.ReflectionCasterTexture);
         context.BindTexture(TextureUnit.Texture1, context.DepthTexture);
         context.BindTexture(TextureUnit.Texture0, input);
         context.DrawQuad();

@@ -10,7 +10,8 @@ it in C#, and ship a game that contains only the runtime it needs.
 - **Map editor**: hierarchy, inspector, transform gizmos, terrain sculpting and painting, multiple scenes, prefabs, a
   game UI designer (HUDs and menus) and live C# script compilation.
 - **Rendering**: physically based sky with volumetric clouds and image-based lighting (the sky lights and reflects on objects) and reflection probes (shiny surfaces reflect the real scene), sun with time of day, cascaded shadows, point and spot
-  lights, FFT ocean water with reflections, instanced grass, rain, volumetric fog, MSAA, frustum and occlusion culling.
+  lights, FFT ocean water with reflections, instanced grass, rain, volumetric fog, decals (lit images and normal maps
+  projected onto any surface), MSAA, frustum and occlusion culling.
 - **Post-processing**: SSAO, screen-space global illumination, screen-space reflections, contact shadows, TAA, motion blur, lens flare, bloom, depth of field, sun shafts, FXAA, vignette, chromatic aberration, film grain, colour grading, and
   your own effects and screen shaders.
 - **Materials**: metallic-roughness PBR (GGX, Fresnel) with glTF maps (metallic-roughness, occlusion, emissive), normal maps.
@@ -106,18 +107,23 @@ a message, set the GitHub remote URL, then pull and push. It needs `git` on the 
 
 ### MCP server (drive the editor from an AI client)
 
-Start the editor with `--mcp [port]` (default `8765`) and it serves seven tools over MCP (JSON-RPC over HTTP, localhost only,
+Start the editor with `--mcp [port]` (default `8765`) and it serves twelve tools over MCP (JSON-RPC over HTTP, localhost only,
 `http://127.0.0.1:8765/mcp`). The calls run on the editor's thread, on the open scene:
 
 | Tool | Arguments | What it does |
 |---|---|---|
 | `execute_script` | `content` | Compiles a C# snippet (method body, `scene` and `print(...)` in scope) and runs it |
-| `create_object` | `type`, `name`, `properties` | Adds a Cube/Sphere/Plane/Cylinder/Cone/Capsule/Torus, PointLight or SpotLight; `properties` sets `position`, `rotation` (degrees), `scale`, `color` and any other public property |
+| `create_object` | `type`, `name`, `properties` | Adds a Cube/Sphere/Plane/Cylinder/Cone/Capsule/Torus/Decal, PointLight or SpotLight; `properties` sets `position`, `rotation` (degrees), `scale`, `color` and any other public property |
+| `set_properties` | `path`, `properties`, `component` | Changes an existing object or light, or with `component` one of its scripts (`Decal`, `Rigidbody`, your own...) or its `Material`; all values are checked first, so a bad one changes nothing |
 | `delete_object` | `name` | Deletes an object (or light, sound) by name or `Parent/Child` path |
 | `get_tree` | | The scene as JSON: objects, transforms, scripts, lights, available script types |
 | `attach_component` | `type`, `path`, `where` | Attaches a script class (or a PointLight/SpotLight) to the object at `path`; `where` is `self` (default) or `children` |
 | `create_script` | `content`, `name` | Writes `Scripts/<name>.cs` in the project and compiles the scripts (errors are returned) |
 | `compile_game` | | Same as the Compile button: scripts, then the game into `generated-game/` |
+| `set_camera` | `position`, `target`, `fov` | Moves the editor's camera; any argument left out keeps its value |
+| `focus_object` | `name`, `from`, `distance` | Frames an object or light, like the F key; `from` is the direction to look from (e.g. `[0,1,1]`) |
+| `screenshot` | `ui`, `width`, `position`, `target`, `focus` | A PNG of the 3D view (no panels), or of the whole window with `ui: true`; can move the camera first. Returned as an MCP image, at most `width` pixels wide (default 1024) |
+| `get_logs` | `level`, `since`, `contains`, `limit` | The editor's recent log lines (the last 1000 are kept): compile errors, warnings, scripts' `Game.Log(...)` lines. Each line has an id; pass the last one as `since` to get only new lines |
 
 Claude Code: `claude mcp add --transport http solcite http://127.0.0.1:8765/mcp`.
 

@@ -1,3 +1,4 @@
+using SolciteEngine.Effects;
 using SolciteEngine.Utils;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -18,6 +19,28 @@ public sealed class Renderer : IDisposable
     private const int MaxCausticWaters = 4;
 
     private readonly List<GameObject> _visible = new();
+    private const int MaxPuddles = 16;   // the size of the arrays in lit.frag
+    private readonly List<(float distance, GameObject obj, Scripting.Puddle puddle)> _puddles = new();
+
+    // Decals: the closest MaxDecals, their data in a uniform buffer (DecalBlock in lit.frag), their images in one texture array
+    private const int MaxDecals = 64;               // MAX_DECALS in lit.frag; each object gets a 64-bit mask of the ones touching it
+    private const int DecalFloats = 24;             // six vec4 per decal (DecalData in lit.frag)
+    private const int DecalBlockBinding = 1;
+    private readonly List<(float distance, GameObject obj, Scripting.Decal decal)> _decals = new();
+    private readonly Aabb[] _decalBounds = new Aabb[MaxDecals];
+    private readonly float[] _decalData = new float[MaxDecals * DecalFloats];
+    private readonly DecalTextures _decalTextures = new();
+    private readonly HashSet<int> _decalBlockBound = new();   // programs whose DecalBlock is tied to the binding point
+    private int _decalBuffer;
+    private int _decalCount;
+    private bool _hadDecals;
+
+    /// <summary>The texture unit of the decal images: 16 when the GPU has more than 16, else 11 (custom shaders then get 8 to 10).</summary>
+    private readonly int _decalUnit;
+
+    /// <summary>Decals shown this frame (at most 64).</summary>
+    public int DecalsDrawn => _decalCount;
+
     private readonly List<GameObject> _opaque = new();
     private readonly List<GameObject> _transparent = new();
     private readonly List<GameObject> _overlay = new();
@@ -30,6 +53,7 @@ public sealed class Renderer : IDisposable
     private readonly Texture _rippleMap;
     private Framebuffer? _puddleBuffer;
     private bool _puddleReady;
+    private Framebuffer? _reflectionCasters;   // depth of the objects with CastReflection, as the camera sees them
     private bool _inMirror;
     private bool _capturingProbe;
     private readonly Shader _probeFilter;
@@ -103,6 +127,9 @@ public sealed class Renderer : IDisposable
 
     public Color4 ClearColor { get; set; } = new(0.08f, 0.09f, 0.11f, 1f);
     public bool Wireframe { get; set; }
+
+    /// <summary>Show one ingredient of the picture instead of the finished frame. Sky, water, grass and post effects are left out.</summary>
+    public DebugView View { get; set; }
     public bool SkyboxEnabled { get; set; } = true;
     public bool ShadowsEnabled { get; set; } = true;
     public int MsaaSamples { get; private set; }
@@ -138,6 +165,7 @@ public sealed class Renderer : IDisposable
         Custom = new ShaderLibrary(shaderDirectory);
         Sky = Load(shaderDirectory, "sky");
         Depth = Load(shaderDirectory, "depth");
+        Basic = new Shader(Path.Combine(shaderDirectory, "depth.vert"), Path.Combine(shaderDirectory, "basic.frag"));
         PostShader = Load(shaderDirectory, "post");
         WaterShader = Load(shaderDirectory, "water");
         GrassShader = Load(shaderDirectory, "grass");
@@ -147,6 +175,13 @@ public sealed class Renderer : IDisposable
         Shadow = new ShadowMap(4096);
         Post = new PostProcess(shaderDirectory) { ExtraEffects = ScreenPasses };
         _occlusion = new OcclusionCuller(shaderDirectory);
+        GL.GetInteger(GetPName.MaxTextureImageUnits, out int units);
+        _decalUnit = units > 16 ? 16 : 11;
+        // The decal block must always be backed by a buffer of its full size, even while there are no decals
+        _decalBuffer = GL.GenBuffer();
+        GL.BindBuffer(BufferTarget.UniformBuffer, _decalBuffer);
+        GL.BufferData(BufferTarget.UniformBuffer, _decalData.Length * sizeof(float), _decalData, BufferUsageHint.DynamicDraw);
+        GL.BindBuffer(BufferTarget.UniformBuffer, 0);
         _cloudPass = new CloudPass(shaderDirectory);
 
         _width = Math.Max(1, width);
@@ -172,6 +207,7 @@ public sealed class Renderer : IDisposable
             yield return Lit;
             yield return Sky;
             yield return Depth;
+            yield return Basic;
             yield return PostShader;
             yield return WaterShader;
             yield return GrassShader;
@@ -236,17 +272,20 @@ public sealed class Renderer : IDisposable
         if (scene.Skybox?.Physical?.Clouds is { } skyClouds) skyClouds.QualityScale = CloudQuality;
         Custom.Update(AverageFrameTime);
         scene.CollectEnabled(_visible);
+        CollectPuddles(camera);
+        CollectDecals(camera);
         Classify(camera);
         if (OcclusionCulling) _occlusion.BeginFrame();
 
-        bool shadows = ShadowsEnabled && scene.Sun is { CastShadow: true, IsEmitting: true };
+        bool basic = View == DebugView.Basic;   // one pass: no shadow map, no reflections
+        bool shadows = !basic && ShadowsEnabled && scene.Sun is { CastShadow: true, IsEmitting: true };
         if (shadows) RenderShadowPass(scene.Sun!);
         RenderSpotShadowPass(scene);
 
         // Water is hidden from below (there is no underwater view).
         _activeWaters.Clear();
         foreach (var water in scene.Waters)
-            if (water.Enabled && camera.Position.Y > water.Level + 0.02f &&
+            if (!basic && water.Enabled && camera.Position.Y > water.Level + 0.02f &&
                 (!FrustumCulling || water.ReachHorizon || new Frustum(camera.ViewMatrix * camera.ProjectionMatrix).Intersects(water.Bounds)))
                 _activeWaters.Add(water);   // a lake out of view needs no reflection pass either
         foreach (var water in _activeWaters)
@@ -254,7 +293,7 @@ public sealed class Renderer : IDisposable
 
         // Puddles on the ground mirror the world too (one extra pass, only while the ground is wet).
         _puddleReady = false;
-        if (scene.Wetness > 0.05f && ReflectionsEnabled && Quality < 2)
+        if (!basic && scene.Wetness > 0.05f && ReflectionsEnabled && Quality < 2)
         {
             _puddleBuffer ??= Framebuffer.CreateColor((int)(_width * PuddleScale * (Quality == 0 ? 1f : 0.7f)), (int)(_height * PuddleScale * (Quality == 0 ? 1f : 0.7f)), 0, true, DepthMode.Renderbuffer);
             _puddleBuffer.Resize((int)(_width * PuddleScale * (Quality == 0 ? 1f : 0.7f)), (int)(_height * PuddleScale * (Quality == 0 ? 1f : 0.7f)));
@@ -277,6 +316,8 @@ public sealed class Renderer : IDisposable
             _cloudPass.Render(scene.Skybox!.ActivePhysical!, passClouds, camera, scene.Sun, _width, _height);
 
         var clear = MathUtil.ToLinear(ClearColor);
+        bool debug = View != DebugView.Final;
+        bool lines = Wireframe || View == DebugView.Wireframe;
         _sceneBuffer.Bind();
         GL.ClearColor(clear.X, clear.Y, clear.Z, 1f);
         GL.DepthMask(true);
@@ -284,7 +325,7 @@ public sealed class Renderer : IDisposable
         GL.Enable(EnableCap.DepthTest);
         GL.DepthFunc(DepthFunction.Less);
         GL.Disable(EnableCap.Blend);
-        SetPolygonMode(Wireframe);
+        SetPolygonMode(lines);
 
         ObjectsDrawn = 0;
         DrawCalls = 0;
@@ -293,10 +334,16 @@ public sealed class Renderer : IDisposable
         SetFrameUniforms(scene, camera.ViewMatrix, camera.ProjectionMatrix, camera.Position, shadows,
             new Vector4(0f, 0f, 0f, 1f));
 
+        if (View == DebugView.Basic)
+        {
+            DrawBasic(camera);
+        }
+        else
+        {
         // Opaque objects front to back (the depth test then skips hidden pixels early), minus those the occlusion
         // tests found hidden; then new tests against the depth just drawn (a Hi-Z pyramid), answered a frame or two later.
         ObjectsOccluded = 0;
-        bool occlusion = OcclusionCulling && !Wireframe;
+        bool occlusion = OcclusionCulling && !lines;
         foreach (var obj in _opaque)
         {
             if (occlusion && _occlusion.IsHidden(obj, camera.Position, camera.Near))
@@ -313,10 +360,10 @@ public sealed class Renderer : IDisposable
         }
 
         // Grass after the occlusion tests (blades must not hide objects from them), before the sky.
-        if (scene.Grass is { Enabled: true } grass) DrawGrass(grass, scene, camera, shadows);
+        if (!debug && scene.Grass is { Enabled: true } grass) DrawGrass(grass, scene, camera, shadows);
 
         // After opaque and before transparent objects, so blended surfaces show the sky behind them.
-        if (SkyboxEnabled && scene.Skybox != null)
+        if (!debug && SkyboxEnabled && scene.Skybox != null)
         {
             SetPolygonMode(false);
             var skyProgram = SkyProgram(scene, camera.Position);
@@ -329,12 +376,12 @@ public sealed class Renderer : IDisposable
             }
             scene.Skybox.Draw(camera, skyProgram, scene.Sun);
             if (passClouds != null) passClouds.BufferTexture = 0;   // mirrors and probes march their own clouds
-            SetPolygonMode(Wireframe);
+            SetPolygonMode(lines);
             Lit.Use();
         }
 
         // Water refracts what is already drawn, so it goes after opaque objects and sky.
-        if (_activeWaters.Count > 0) DrawWaters(scene, camera);
+        if (!debug && _activeWaters.Count > 0) DrawWaters(scene, camera);
 
         if (_transparent.Count > 0)
         {
@@ -347,6 +394,8 @@ public sealed class Renderer : IDisposable
             GL.Disable(EnableCap.Blend);
         }
 
+        }
+
         DrawHighlight(camera);
         DrawOverlay(camera);
         SetPolygonMode(false);
@@ -355,11 +404,54 @@ public sealed class Renderer : IDisposable
         var resolved = _resolveBuffer ?? _sceneBuffer;
         if (_resolveBuffer != null) _sceneBuffer.BlitColorTo(_resolveBuffer);
 
+        Post.Raw = debug;
         Post.Quality = Quality;
         Post.ShadowTexture = shadows ? Shadow.DepthTexture : 0;
         Post.ShadowMatrix = Shadow.LightSpaceMatrix;
+        Post.ReflectionCasterTexture = !debug && Post.Get<SsrEffect>() is { Enabled: true } ? RenderReflectionCasters(camera) : 0;
         Post.Render(PostShader, resolved.ColorTexture, resolved.DepthTexture, camera, scene, _width, _height, OutputOffset);
         camera.Jitter = Vector2.Zero;
+    }
+
+    /// <summary>Draws the depth of the visible objects that cast reflections; 0 when there are none.</summary>
+    private int RenderReflectionCasters(Camera camera)
+    {
+        if (!_opaque.Exists(o => o.CastReflection)) return 0;
+        _reflectionCasters ??= Framebuffer.CreateDepth(_width, _height);
+        _reflectionCasters.Resize(_width, _height);
+        _reflectionCasters.Bind();
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Less);
+        GL.Clear(ClearBufferMask.DepthBufferBit);
+        Depth.Use();
+        Depth.SetMatrix4("uLightSpace", camera.ViewMatrix * camera.ProjectionMatrix);   // depth.vert's view-projection
+        foreach (var obj in _opaque)
+        {
+            if (!obj.CastReflection) continue;
+            if (obj.CullFace) GL.Enable(EnableCap.CullFace);
+            else GL.Disable(EnableCap.CullFace);
+            obj.DrawDepth(Depth);
+        }
+        return _reflectionCasters.DepthTexture;
+    }
+
+    private Shader Basic { get; }
+
+    /// <summary>The basic view: every visible mesh once, in a flat colour of its own.</summary>
+    private void DrawBasic(Camera camera)
+    {
+        Basic.Use();
+        Basic.SetMatrix4("uLightSpace", camera.ViewMatrix * camera.ProjectionMatrix);   // depth.vert's view-projection
+        int index = 0;
+        foreach (var list in new[] { _opaque, _transparent })
+        foreach (var obj in list)
+        {
+            index = obj.DrawBasic(Basic, index);
+            ObjectsDrawn++;
+            DrawCalls += obj.Model.Parts.Count;
+        }
+        Lit.Use();   // the selection outline and the overlays draw with the lit shader
     }
 
     // ---- water -----------------------------------------------------------------------------------
@@ -774,6 +866,145 @@ public sealed class Renderer : IDisposable
         GL.ActiveTexture(TextureUnit.Texture0);
     }
 
+    private void CollectPuddles(Camera camera)
+    {
+        _puddles.Clear();
+        foreach (var obj in _visible)
+            if (obj.Visible && obj.GetScript<Scripting.Puddle>() is { Enabled: true } puddle)
+                _puddles.Add(((obj.Bounds.Center - camera.Position).LengthSquared, obj, puddle));
+        if (_puddles.Count > MaxPuddles) _puddles.Sort((a, b) => a.distance.CompareTo(b.distance));
+    }
+
+    private void SetPuddleUniforms(Shader shader)
+    {
+        int count = Math.Min(_puddles.Count, MaxPuddles);
+        shader.SetInt("uPlacedCount", count);
+        for (int i = 0; i < count; i++)
+        {
+            var (_, obj, puddle) = _puddles[i];
+            var world = obj.Transform.WorldMatrix;
+            var bounds = obj.Bounds;
+            var scale = world.ExtractScale();
+            var half = obj.Model.Bounds.Extents;
+            var side = new Vector2(world.M11, world.M13);   // where the local X axis points on the ground
+            side = side.LengthSquared > 1e-8f ? Vector2.Normalize(side) : Vector2.UnitX;
+            shader.SetVector4($"uPlacedCenter[{i}]", new Vector4(bounds.Center, bounds.Size.Y * 0.5f + MathF.Max(puddle.Reach, 0f)));
+            shader.SetVector4($"uPlacedShape[{i}]", new Vector4(
+                MathF.Max(half.X * scale.X, 0.01f), MathF.Max(half.Z * scale.Z, 0.01f), side.X, side.Y));
+            shader.SetVector4($"uPlacedLook[{i}]", new Vector4(
+                MathUtil.Clamp(puddle.Reflection, 0f, 1f), MathUtil.Clamp(puddle.Irregularity, 0f, 1f), 0f, 0f));
+        }
+    }
+
+    /// <summary>
+    /// Picks this frame's decals (the closest <see cref="MaxDecals"/>, then lowest <see cref="Scripting.Decal.Order"/>
+    /// first so higher orders land on top), makes sure their images are in the texture array, fills the uniform buffer,
+    /// and gives every object the mask of the decals whose box touches it.
+    /// </summary>
+    private void CollectDecals(Camera camera)
+    {
+        _decals.Clear();
+        var frustum = new Frustum(camera.ViewMatrix * camera.ProjectionMatrix);
+        foreach (var obj in _visible)
+            if (obj.Visible && obj.GetScript<Scripting.Decal>() is { Enabled: true } decal && decal.Fade > 0f &&
+                (!FrustumCulling || frustum.Intersects(obj.Bounds)))   // one out of view must not take the place of one in it
+                _decals.Add(((obj.Bounds.Center - camera.Position).LengthSquared, obj, decal));
+
+        if (_decals.Count == 0)
+        {
+            _decalCount = 0;
+            if (_hadDecals) foreach (var obj in _visible) obj.DecalMask = default;
+            _hadDecals = false;
+            return;
+        }
+
+        if (_decals.Count > MaxDecals)
+        {
+            _decals.Sort((a, b) => a.distance.CompareTo(b.distance));
+            _decals.RemoveRange(MaxDecals, _decals.Count - MaxDecals);
+        }
+        _decals.Sort((a, b) => a.decal.Order != b.decal.Order ? a.decal.Order.CompareTo(b.decal.Order) : b.distance.CompareTo(a.distance));
+
+        _decalTextures.Begin();
+        foreach (var (_, _, decal) in _decals)
+        {
+            _decalTextures.Want(decal.Texture, normal: false);
+            _decalTextures.Want(decal.NormalMap, normal: true);
+        }
+        _decalTextures.Update();
+
+        int count = 0;
+        foreach (var (_, obj, decal) in _decals)
+        {
+            // World -> box: the object's box (its model's bounds) becomes -0.5..0.5 on every axis
+            var modelBounds = obj.Model.Bounds;
+            var size = Vector3.ComponentMax(modelBounds.Size, new Vector3(1e-4f));
+            var box = Matrix4.CreateScale(size) * Matrix4.CreateTranslation(modelBounds.Center) * obj.Transform.WorldMatrix;
+            if (MathF.Abs(box.Determinant) < 1e-12f) continue;   // squashed flat: nothing to project
+            var toBox = box.Inverted();
+
+            float fade = decal.Fade;
+            var color = MathUtil.ToLinear(decal.Color);
+            float cosLimit = MathF.Cos(Math.Clamp(decal.AngleLimit, 0f, 180f) * MathUtil.Deg2Rad);
+            int o = count * DecalFloats;
+            Put(o, toBox.Column0);
+            Put(o + 4, toBox.Column1);
+            Put(o + 8, toBox.Column2);
+            Put(o + 12, new Vector4(color, Math.Clamp(decal.Opacity, 0f, 1f) * fade));
+            Put(o + 16, new Vector4(_decalTextures.Layer(decal.Texture, false), _decalTextures.Layer(decal.NormalMap, true),
+                MathF.Max(decal.NormalStrength, 0f) * fade, cosLimit));
+            Put(o + 20, new Vector4(Math.Clamp(decal.Roughness, 0f, 1f), Math.Clamp(decal.Metallic, 0f, 1f),
+                Math.Clamp(decal.MaterialStrength, 0f, 1f) * fade, MathF.Max(decal.Glow, 0f)));
+            _decalBounds[count++] = obj.Bounds;
+        }
+        _decalCount = count;
+        _hadDecals = true;
+
+        GL.BindBuffer(BufferTarget.UniformBuffer, _decalBuffer);
+        GL.BufferSubData(BufferTarget.UniformBuffer, IntPtr.Zero, Math.Max(count, 1) * DecalFloats * sizeof(float), _decalData);
+        GL.BindBuffer(BufferTarget.UniformBuffer, 0);
+
+        // Which decals touch which object: the lit shader then only tries those (most objects try none)
+        foreach (var obj in _visible)
+        {
+            var mask = default(Vector2i);
+            if (obj.ReceiveDecals && !obj.Overlay && !obj.EditorOnly && !obj.IsPuddle)
+            {
+                var bounds = obj.Bounds;
+                for (int i = 0; i < count; i++)
+                    if (bounds.Intersects(_decalBounds[i]))
+                    {
+                        if (i < 32) mask.X |= 1 << i;
+                        else mask.Y |= 1 << (i - 32);
+                    }
+            }
+            obj.DecalMask = mask;
+        }
+
+        void Put(int at, Vector4 v)
+        {
+            _decalData[at] = v.X;
+            _decalData[at + 1] = v.Y;
+            _decalData[at + 2] = v.Z;
+            _decalData[at + 3] = v.W;
+        }
+    }
+
+    /// <summary>Points a lit program at the decal buffer and images.</summary>
+    private void SetDecalUniforms(Shader shader)
+    {
+        if (_decalBlockBound.Add(shader.Handle))
+        {
+            int index = GL.GetUniformBlockIndex(shader.Handle, "DecalBlock");
+            if (index >= 0) GL.UniformBlockBinding(shader.Handle, index, DecalBlockBinding);
+        }
+        shader.SetInt("uDecalMaps", _decalUnit);
+        GL.BindBufferBase(BufferRangeTarget.UniformBuffer, DecalBlockBinding, _decalBuffer);
+        GL.ActiveTexture(TextureUnit.Texture0 + _decalUnit);
+        GL.BindTexture(TextureTarget.Texture2DArray, _decalTextures.Handle);
+        GL.ActiveTexture(TextureUnit.Texture0);
+    }
+
     private void Classify(Camera camera)
     {
         _opaque.Clear();
@@ -932,8 +1163,12 @@ public sealed class Renderer : IDisposable
     /// <summary>Texture units from here on hold the <c>texture</c> params of custom shaders (lower ones are the engine's).</summary>
     private const int FirstShaderTextureUnit = 8;
 
-    /// <summary>The last unit custom shaders may use (12 holds the reflection probe, 13 the spot shadow atlas, 14 the cloud weather, 15 is a scratch unit for uploads): 4 textures.</summary>
-    private const int LastShaderTextureUnit = 11;
+    /// <summary>
+    /// The last unit custom shaders may use (12 holds the reflection probe, 13 the spot shadow atlas, 14 the cloud weather,
+    /// 15 is a scratch unit for uploads, 16 the decal images): 4 textures, or 3 on a GPU with only 16 units, where 11
+    /// holds the decal images.
+    /// </summary>
+    private int LastShaderTextureUnit => _decalUnit == 11 ? 10 : 11;
 
     private Texture? _white;
     private readonly HashSet<string> _missingTextures = new(StringComparer.OrdinalIgnoreCase);
@@ -1021,6 +1256,7 @@ public sealed class Renderer : IDisposable
         shader.SetVector4("uClipPlane", clipPlane);
         shader.SetVector3("uAmbient", MathUtil.ToLinear(scene.AmbientColor) * scene.AmbientIntensity * scene.AmbientDim);
         shader.SetVector4("uHighlight", Vector4.Zero);
+        shader.SetInt("uDebugView", (int)View);
         var harmonics = scene.SkyHarmonics;
         shader.SetBool("uIbl", harmonics != null);
         if (harmonics != null)
@@ -1061,6 +1297,8 @@ public sealed class Renderer : IDisposable
         SetFogUniforms(shader, scene);
         shader.SetFloat("uCloudStorm", scene.Storm);
         shader.SetFloat("uWetness", scene.Wetness);
+        SetPuddleUniforms(shader);
+        SetDecalUniforms(shader);
         shader.SetFloat("uRainAmount", scene.RainAmount);
         shader.SetFloat("uWeatherTime", scene.WeatherTime);
         shader.SetVector2("uScreenSize", new Vector2(_width, _height));
@@ -1166,5 +1404,7 @@ public sealed class Renderer : IDisposable
         _resolveBuffer?.Dispose();
         _refractionBuffer?.Dispose();
         _rippleMap.Dispose();
+        _decalTextures.Dispose();
+        if (_decalBuffer != 0) GL.DeleteBuffer(_decalBuffer);
     }
 }

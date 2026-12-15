@@ -43,6 +43,8 @@ uniform sampler2D uSpotShadowMap;
 uniform mat4 uSpotLightSpace[MAX_SPOT_LIGHTS];
 uniform vec4 uSpotShadow[MAX_SPOT_LIGHTS];   // xy = the tile's corner in the atlas, z = tan(half field of view), w = 1 if this spot casts shadows
 uniform vec4 uHighlight; // a > 0: flat colour override (selection outline)
+uniform int uDebugView;  // 0 = final picture, else one of the DebugView values
+uniform float uReflection;   // screen-space reflection strength of this surface; below 0 = from metallic and roughness
 
 uniform float uFogDensity;   // per metre
 uniform vec3 uFogColor;
@@ -62,6 +64,7 @@ uniform float uSpecularStrength;
 uniform bool uUnlit;
 uniform bool uReceiveShadow;
 uniform bool uHasDiffuse;
+uniform float uAlphaCutoff;   // texture pixels less opaque than this are cut away (leaves, grass, fences)
 uniform bool uHasSpecular;
 uniform bool uHasNormal;
 uniform sampler2D uDiffuseMap;
@@ -185,6 +188,25 @@ uniform bool uPuddleMirror;
 uniform sampler2D uPuddleReflection;
 uniform vec2 uScreenSize;
 uniform float uPuddleLevel;
+
+// Puddle objects placed in the scene
+uniform int uPlacedCount;
+uniform vec4 uPlacedCenter[16];   // xyz = middle, w = how far up and down it reaches
+uniform vec4 uPlacedShape[16];    // xy = radii, zw = direction of its X axis
+uniform vec4 uPlacedLook[16];     // x = reflection, y = how ragged the shore is
+
+// Decals: images projected into the box of a Decal object (Renderer.CollectDecals fills the block)
+#define MAX_DECALS 64
+struct DecalData
+{
+    vec4 toBoxX, toBoxY, toBoxZ;   // world -> box (-0.5..0.5 inside): box = vec3(dot(toBoxX, p), dot(toBoxY, p), dot(toBoxZ, p))
+    vec4 color;                    // rgb = linear tint, a = opacity
+    vec4 maps;                     // x = colour layer, y = normal layer (-1 = none), z = normal strength, w = cos(angle limit)
+    vec4 look;                     // x = roughness, y = metallic, z = material strength, w = glow
+};
+layout(std140) uniform DecalBlock { DecalData uDecals[MAX_DECALS]; };
+uniform ivec2 uDecalMask;          // per object: bit i set = decal i touches it
+uniform sampler2DArray uDecalMaps; // every decal image, one per layer (colour layers hold sRGB values)
 
 float rainHash(vec2 p)
 {
@@ -382,7 +404,21 @@ void main()
 {
     vec4 base = vec4(uColor.rgb, uColor.a) * vec4(fs.color.rgb, fs.color.a);
     if (uHasDiffuse)
-        base *= texture(uDiffuseMap, fs.uv);
+    {
+        vec4 texel = texture(uDiffuseMap, fs.uv);
+        if (texel.a < uAlphaCutoff) discard;
+        // Edge of a cutout: the colour is blended with that of the see-through pixels (often dark, which draws an
+        // outline). Keep the shape, but take the colour a few texels further inside the opaque area.
+        if (uAlphaCutoff > 0.05 && texel.a < 0.98)
+        {
+            vec2 px = 1.0 / vec2(textureSize(uDiffuseMap, 0));
+            vec2 inward = vec2(texture(uDiffuseMap, fs.uv + vec2(px.x, 0.0)).a - texture(uDiffuseMap, fs.uv - vec2(px.x, 0.0)).a,
+                               texture(uDiffuseMap, fs.uv + vec2(0.0, px.y)).a - texture(uDiffuseMap, fs.uv - vec2(0.0, px.y)).a);
+            if (dot(inward, inward) > 1e-6)
+                texel.rgb = texture(uDiffuseMap, fs.uv + normalize(inward) * px * 3.0).rgb;
+        }
+        base *= texel;
+    }
 
     if (uHighlight.a > 0.0)
     {
@@ -392,7 +428,7 @@ void main()
 
     if (uUnlit)
     {
-        FragColor = base;
+        FragColor = uDebugView > 0 ? vec4(pow(base.rgb, vec3(1.0 / 2.2)), base.a) : base;
         return;
     }
 
@@ -417,6 +453,76 @@ void main()
     float userAlpha = 1.0;   // below 0.5 a custom shader cuts the pixel away
     //@USER_CALL@
     specColor *= userSpec;
+
+    // Decals: blended into the surface before lighting, so they take the light, shadows and reflections of what they
+    // lie on. Only the decals whose box touches this object are tried (uDecalMask), lowest order first.
+    float decalAmount = 0.0, decalRoughSum = 0.0, decalMetalSum = 0.0;
+    if (uDecalMask != ivec2(0))
+    {
+        vec3 dpdx = dFdx(fs.worldPos), dpdy = dFdy(fs.worldPos);   // outside the loop: derivatives need uniform flow
+        vec3 surface = normalize(fs.normal);
+        if (!gl_FrontFacing) surface = -surface;
+        vec4 wp = vec4(fs.worldPos, 1.0);
+        for (int word = 0; word < 2; ++word)
+        {
+            int bits = word == 0 ? uDecalMask.x : uDecalMask.y;
+            while (bits != 0)
+            {
+                int i = findLSB(bits) + word * 32;
+                bits &= bits - 1;
+                vec3 p = vec3(dot(uDecals[i].toBoxX, wp), dot(uDecals[i].toBoxY, wp), dot(uDecals[i].toBoxZ, wp));
+                if (any(greaterThan(abs(p), vec3(0.5)))) continue;
+
+                // Fade on surfaces turned away from the projection, and towards the top and bottom of the box
+                vec4 maps = uDecals[i].maps;
+                float facing = dot(surface, normalize(uDecals[i].toBoxY.xyz));
+                float fade = smoothstep(maps.w, min(maps.w + 0.15, 1.0001), facing) * (1.0 - smoothstep(0.4, 0.5, abs(p.y)));
+                if (fade <= 0.0) continue;
+
+                // Width along the box's X, height along its -Z; mip level from the world position's own derivatives
+                vec2 uv = vec2(p.x + 0.5, 0.5 - p.z);
+                vec2 gx = vec2(dot(uDecals[i].toBoxX.xyz, dpdx), -dot(uDecals[i].toBoxZ.xyz, dpdx));
+                vec2 gy = vec2(dot(uDecals[i].toBoxX.xyz, dpdy), -dot(uDecals[i].toBoxZ.xyz, dpdy));
+                vec4 c;
+                if (maps.x >= 0.0)
+                {
+                    c = textureGrad(uDecalMaps, vec3(uv, maps.x), gx, gy);
+                    c.rgb = pow(c.rgb, vec3(2.2));   // colour layers hold sRGB values
+                }
+                else
+                {
+                    vec2 edge = smoothstep(vec2(0.0), vec2(0.04), min(uv, 1.0 - uv));   // no image: a soft-edged rectangle
+                    c = vec4(1.0, 1.0, 1.0, edge.x * edge.y);
+                }
+                float mask = c.a * fade;
+                if (mask <= 0.002) continue;
+
+                vec4 tint = uDecals[i].color;
+                float cover = clamp(mask * tint.a, 0.0, 1.0);
+                albedo = mix(albedo, c.rgb * tint.rgb, cover);
+                userEmission += c.rgb * tint.rgb * uDecals[i].look.w * cover;
+
+                if (maps.y >= 0.0 && maps.z > 0.0)
+                {
+                    // The decal's relief, in a frame lying on the surface with its X along the image's width
+                    vec3 tn = textureGrad(uDecalMaps, vec3(uv, maps.y), gx, gy).rgb * 2.0 - 1.0;
+                    tn = vec3(tn.xy * maps.z, tn.z);
+                    vec3 t = uDecals[i].toBoxX.xyz - n * dot(n, uDecals[i].toBoxX.xyz);
+                    if (dot(t, t) < 1e-10) t = cross(uDecals[i].toBoxZ.xyz, n);
+                    t = normalize(t);
+                    n = normalize(mix(n, normalize(mat3(t, cross(n, t), n) * tn), mask));
+                }
+
+                float m = clamp(mask * uDecals[i].look.z, 0.0, 1.0);
+                decalRoughSum = decalRoughSum * (1.0 - m) + uDecals[i].look.x * m;
+                decalMetalSum = decalMetalSum * (1.0 - m) + uDecals[i].look.y * m;
+                decalAmount = decalAmount * (1.0 - m) + m;
+            }
+        }
+    }
+
+    if (uDebugView == 6) { albedo = vec3(0.5); specColor = vec3(0.0); userEmission = vec3(0.0); }
+    float debugShadow = 0.0;
 
     // Wet surfaces: darker, glossier, with rippling puddles on flat ground
     float puddle = 0.0, puddleDepth = 0.0, wetAmt = 0.0, shin = userShin;
@@ -446,6 +552,42 @@ void main()
         specColor = mix(specColor * (1.0 + 2.0 * wetAmt), vec3(1.5), puddle);
     }
 
+    // Placed puddles: water wherever a Puddle object meets ground that is flat enough to hold it
+    float placed = 0.0, placedDeep = 0.0, placedDamp = 0.0, placedMirror = 0.0;
+    if (uPlacedCount > 0)
+    {
+        vec3 up = normalize(fs.normal);
+        if (!gl_FrontFacing) up = -up;
+        float flatness = smoothstep(0.85, 0.97, up.y);
+        float wobble = puddleNoise(fs.worldPos.xz * 6.0) - 0.5;
+        float pixel = length(fwidth(fs.worldPos.xz));   // outside the loop: derivatives need uniform flow
+        for (int i = 0; i < uPlacedCount; ++i)
+        {
+            if (abs(fs.worldPos.y - uPlacedCenter[i].y) > uPlacedCenter[i].w) continue;
+            vec2 rel = fs.worldPos.xz - uPlacedCenter[i].xz;
+            vec2 side = uPlacedShape[i].zw;
+            vec2 local = vec2(dot(rel, side), dot(rel, vec2(-side.y, side.x)));
+            float d = length(local / uPlacedShape[i].xy) + wobble * uPlacedLook[i].y;
+            float edge = pixel / min(uPlacedShape[i].x, uPlacedShape[i].y) + 0.002;
+            float water = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, d)) * flatness;
+            if (water > placed) { placed = water; placedMirror = uPlacedLook[i].x; }
+            placedDeep = max(placedDeep, (1.0 - smoothstep(0.45, 1.0, d)) * flatness);
+            placedDamp = max(placedDamp, (1.0 - smoothstep(1.0, 1.25, d)) * flatness);
+        }
+    }
+    if (placedDamp > 0.0)
+    {
+        float damp = placedDamp * (1.0 - max(puddle, placed));
+        albedo *= (1.0 - 0.4 * damp) * mix(1.0, mix(0.62, 0.38, placedDeep), max(placed - puddle, 0.0));
+        vec2 slope = rainRipples(fs.worldPos.xz, uWeatherTime, uRainAmount);
+        n = normalize(mix(n, normalize(vec3(-slope.x * 1.6, 1.0, -slope.y * 1.6)), placed));
+        shin = mix(shin, 400.0, clamp(damp * 0.8 + placed, 0.0, 1.0));
+        specColor = mix(specColor * (1.0 + 2.0 * damp), vec3(1.5), placed);
+        wetAmt = max(wetAmt * (1.0 - placed), damp);
+        puddleDepth = max(puddleDepth, placedDeep * placed);
+        puddle = max(puddle, placed);
+    }
+
     // Wet sand: the band of shore the waves keep wet is darker and glossy
     float shoreWet = shoreWetness(fs.worldPos);
     if (shoreWet > 0.001)
@@ -455,10 +597,19 @@ void main()
         specColor *= 1.0 + 2.5 * shoreWet;
     }
 
+    // Foliage: a texture with holes in it (its smallest mip is the average opacity) lets light through its leaves
+    bool foliage = uHasDiffuse && textureLod(uDiffuseMap, vec2(0.5), 16.0).a < 0.9;
+
     // PBR inputs: metallic and roughness (scaled by the glTF map), reflectance at normal incidence, occlusion
     vec4 mr = uHasMR ? texture(uMRMap, fs.uv) : vec4(1.0);
-    float metallic = clamp(uMetallic * mr.b, 0.0, 1.0);
+    float metallic = uDebugView == 6 ? 0.0 : clamp(uMetallic * mr.b, 0.0, 1.0);
     float rough = clamp(uRoughness * mr.g, 0.0, 1.0);
+    if (decalAmount > 0.0 && uDebugView != 6)
+    {
+        // The decals' own material over the surface's (before rain makes it glossier)
+        rough = mix(rough, decalRoughSum / decalAmount, decalAmount);
+        metallic = mix(metallic, decalMetalSum / decalAmount, decalAmount);
+    }
     rough *= sqrt((userShin + 2.0) / (shin + 2.0));   // wet surfaces get glossier
     rough = clamp(rough, 0.03, 1.0);
     float occlusion = uHasAO ? texture(uAoMap, fs.uv).r : 1.0;
@@ -471,7 +622,7 @@ void main()
     vec3 ambientDiffuse = uIbl ? shLight(n, vec3(1.0, 0.6666667, 0.25)) * uIblDiffuse : uAmbient;
     if (uHasProbe && uProbeDiffuse > 0.0)
         ambientDiffuse = mix(ambientDiffuse, textureLod(uProbeMap, n, uProbeLevels).rgb * uProbeIntensity, probeWeight * uProbeDiffuse);
-    vec3 result = ambientDiffuse * diffuseColor * occlusion;
+    vec3 result = ambientDiffuse * diffuseColor * occlusion * (foliage ? 2.2 : 1.0);
 
     if (uHasDirLight)
     {
@@ -479,7 +630,10 @@ void main()
         float shadow = (uShadowsEnabled && uReceiveShadow && uCloudStorm < 0.97) ? shadowFactor(n, l) * (1.0 - uCloudStorm) : 0.0;   // no hard shadows under an overcast sky
         float sunSpec = pow(1.0 - uCloudStorm, 2.0);   // an overcast sky leaves no sun glints
         float clouds = uCloudShadows ? cloudShadowFactor(fs.worldPos, l) : 1.0;
+        debugShadow = 1.0 - (1.0 - shadow) * clouds;
         result += (1.0 - shadow) * clouds * pbrLight(n, v, l, uDirLight.color, diffuseColor, f0, rough, sunSpec);
+        // Sun through and between the leaves: both sides get some, even inside the crown's own shadow
+        if (foliage) result += clouds * uDirLight.color * diffuseColor * 0.45 * mix(1.0, 0.5, shadow);
         result += (1.0 - shadow) * clouds * uDirLight.color * albedo * max(dot(n, l), 0.0) * causticLight(fs.worldPos);
     }
 
@@ -542,7 +696,7 @@ void main()
         result += skyLight * fres * specAmount * occlusion * (1.0 - 0.5 * rough);
     }
 
-    if (uWetness > 0.001)
+    if (uWetness > 0.001 || puddle > 0.0)
     {
         // Water films mirror the sky: bright fog colour at the horizon, darker overhead, so ripples are visible
         // Water reflects only about 2% looking straight down and nearly everything at a grazing angle (Schlick's Fresnel)
@@ -564,6 +718,19 @@ void main()
         result += skyRefl * fresnel * wetAmt * 0.25;
     }
 
+    if (uDebugView > 0)
+    {
+        vec3 c = vec3(0.75);   // 2: wireframe
+        if (uDebugView == 1) c = vec3(0.15 + 0.65 * abs(dot(normalize(fs.normal), normalize(uViewPos - fs.worldPos))));
+        else if (uDebugView == 3) c = pow(base.rgb, vec3(1.0 / 2.2));
+        else if (uDebugView == 4) c = n * 0.5 + 0.5;
+        else if (uDebugView == 5) c = vec3(log(1.0 + length(uViewPos - fs.worldPos)) / log(501.0));
+        else if (uDebugView == 6) c = pow(result / (1.0 + result), vec3(1.0 / 2.2));
+        else if (uDebugView == 7) c = vec3(1.0 - debugShadow);
+        FragColor = vec4(c, base.a);
+        return;
+    }
+
     if (uFogDensity > 0.0)
     {
         // Height fog: thicker near the ground
@@ -578,6 +745,7 @@ void main()
     // Screen-space reflections read this back from the HDR image's alpha: 1 - how mirror-like this surface is
     // (smooth and metallic = high). Alpha 1 (every other shader, blended objects) means "no screen-space reflection".
     float smoothness = 1.0 - rough;
-    float mirrorness = smoothness * smoothness * mix(0.2, 1.0, metallic);
+    float mirrorness = uReflection >= 0.0 ? clamp(uReflection, 0.0, 1.0) : smoothness * smoothness * mix(0.2, 1.0, metallic);
+    mirrorness = mix(mirrorness, placedMirror, placed);   // the water's own setting wins over the ground's
     FragColor = vec4(result, base.a >= 0.999 ? 1.0 - mirrorness : base.a);
 }

@@ -33,6 +33,11 @@ public sealed class ProjectLauncher
     /// <summary>The project to open; set when the user picked or created one.</summary>
     public ProjectPaths? Chosen { get; private set; }
 
+    /// <summary>Set with <see cref="Chosen"/> when the user joins a collaboration session: the editor starts it at once.</summary>
+    public string? JoinCommand { get; private set; }
+
+    private string _joinId = "", _joinPasskey = "", _joinAddress = "";
+
     public void Draw(float deltaTime)
     {
         var g = _window.Ui.Gui;
@@ -50,11 +55,12 @@ public sealed class ProjectLauncher
             g.TextDim("Open a project or create a new one.");
             g.Spacing(8f);
 
-            _tab = g.TabBar("launchertabs", new[] { "Projects", "New project" }, _tab, new[] { IconKind.Folder, IconKind.Plus });
+            _tab = g.TabBar("launchertabs", new[] { "Projects", "New project", "Join project" }, _tab, new[] { IconKind.Folder, IconKind.Plus, IconKind.Cloud });
             g.Spacing(8f);
 
             if (_tab == 0) DrawOpenTab(g, height);
-            else DrawNewTab(g);
+            else if (_tab == 1) DrawNewTab(g);
+            else DrawJoinTab(g);
 
             if (_error.Length > 0)
             {
@@ -98,6 +104,8 @@ public sealed class ProjectLauncher
 
         g.Spacing(6f);
         bool canOpen = _selected != null;
+        if (g.Button("Join project...", 160f)) { _tab = 2; _error = ""; }
+        g.SameLine();
         if (g.Button("Open selected project", 220f, canOpen ? ButtonStyle.Primary : ButtonStyle.Normal) && canOpen)
         {
             if (_selected == "" && _sandbox != null) Choose(_sandbox);
@@ -110,6 +118,44 @@ public sealed class ProjectLauncher
         if (g.Button("Open folder", 160f)) OpenFolder(_openPath);
         g.SameLine();
         g.TextDim("or drop the folder onto this window");
+    }
+
+    /// <summary>Join a session from the hub: the host's Project ID and passkey, working inside the project selected in the first tab.</summary>
+    private void DrawJoinTab(Gui.Gui g)
+    {
+        g.TextWrapped("Ask the host for the Project ID and the passkey. You work in a new scene, 'Shared - <name>', that mirrors theirs, " +
+                      "inside the project you select in the Projects tab (models, textures and scripts come from your own copy of it).", dim: true);
+        g.Spacing(6f);
+        string where = _selected == null ? "none selected" : _selected == "" ? "SolciteEngine sandbox"
+            : _recent.FirstOrDefault(r => r.Path == _selected)?.Name ?? _selected;
+        g.TextDim("Your project: " + where);
+        g.Spacing(4f);
+        g.InputText("Project ID", ref _joinId, "ABCD-name");
+        g.InputText("Passkey", ref _joinPasskey, "4 digits");
+        _joinPasskey = new string(_joinPasskey.Where(char.IsDigit).Take(4).ToArray());
+        g.SeparatorText("Not on the same network?");
+        g.InputText("Host address", ref _joinAddress, "203.0.113.5 or 10.8.0.2:8777");
+        g.TextWrapped("Only needed over a VPN or the internet. Leave it empty on a LAN: the host is found by its ID.", dim: true);
+        g.Spacing(8f);
+
+        if (g.Button("Join", 200f, ButtonStyle.Primary))
+        {
+            string id = _joinId.Trim().Replace(' ', '-');
+            if (id.Length == 0) _error = "Give the Project ID.";
+            else if (_joinPasskey.Length != 4) _error = "The passkey is 4 digits.";
+            else if (_selected == null) _error = "Select a project in the Projects tab first (or create one).";
+            else
+            {
+                string host = _joinAddress.Trim().Replace(' ', '_');
+                var project = _selected == "" ? _sandbox : ProjectPaths.Open(_selected, out _error);
+                if (project != null)
+                {
+                    JoinCommand = $"join {(host.Length == 0 ? "auto" : host)} {id} {_joinPasskey}";
+                    Choose(project);
+                }
+                else if (_error.Length == 0) _error = "That project could not be opened.";
+            }
+        }
     }
 
     private void DrawNewTab(Gui.Gui g)

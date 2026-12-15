@@ -26,6 +26,9 @@ public sealed class PostContext
     public int Quality { get; internal set; }
 
     public int ShadowTexture { get; internal set; }
+
+    /// <summary>Depth of the objects that cast reflections (1.0 elsewhere); 0 when none is in view.</summary>
+    public int ReflectionCasterTexture { get; internal set; }
     public OpenTK.Mathematics.Matrix4 ShadowMatrix { get; internal set; }
 
     public Camera Camera { get; internal set; } = null!;

@@ -167,8 +167,8 @@ Not saved in the map: C# lambdas set in code (`OnUpdate`, `OnKeyDown`...). Each 
   artist's machine** (it falls back to searching for the file name near the model), or **embedded in the file**
   (`.glb`, many FBX). Diffuse/base-colour, normal (or bump) and specular maps are used, plus material colour and opacity.
   glTF metallic-roughness maps are not (the shading is Blinn-Phong).
-- The editor sizes an import: a model that looks like centimetres (larger than 40 units) is scaled by 0.01. Animations and
-  skeletons are not imported.
+- The editor sizes an import: a model that looks like centimetres (larger than 40 units) is scaled by 0.01. Animated models keep their
+  skeleton and clips (see *Skeletal animation* below).
 - Supported: glTF/GLB (embedded and external textures), OBJ + MTL and FBX, all through Assimp.
 
 Every object is solid by default. `obj.Collision` is `None`, `Box`, `Sphere`, `Capsule` or `Mesh` (exact triangles, accelerated by a
@@ -352,6 +352,58 @@ Scripts can have `string` settings (that is how a joint names its `Target`); the
 
 `Scene.Physics` is the simulation itself (`BodyCount`, `StaticCount`) and exists only while a Rigidbody (or a physics query)
 needs it. The MCP `attach_component` tool also attaches `Rigidbody` and the joints.
+
+## Reflections
+
+Screen-space reflections show only the objects that have **Cast Reflection** ticked (Inspector > Rendering, or `obj.CastReflection = true`; off by default).
+How strongly a surface mirrors them is its **Reflection** slider (Inspector > Material, or `obj.Material.Reflection`): 0 = none, 1 = mirror, -1 = automatic from Metallic and Roughness.
+Water, wet-ground puddles and reflection probes are not affected by these two settings.
+
+## Puddles
+
+Place a **Puddle** (Project panel > Shapes, or the Add menu > World). Where it touches flat ground, that ground turns wet and reflective.
+Move it to move the water, scale X and Z to resize it. In the Inspector, the Puddle component has **Reflection**, **Reach** (how far the
+ground may be above or below the object) and **Irregularity** (how ragged the shore is). Like other reflective surfaces it mirrors the
+objects that have **Cast Reflection** ticked, plus the sky. Up to 16 show at once.
+
+## Decals
+
+A **Decal** projects an image onto whatever lies inside its box: the ground, walls, models, the terrain. Graffiti, posters,
+blood, bullet holes, cracks, footprints, road markings. It is blended into the surface before lighting, so it takes the
+light, shadows, fog, rain and reflections of what it lies on. Place one from the Add menu > World (it lands where the camera
+looks) or Project panel > Shapes; the box itself is not drawn, only its selection outline.
+
+- **Where it projects**: from the top of the box downwards (local −Y). The image's width runs along local X and its top
+  along local −Z. Scale X and Z to size it, scale Y to set how deep it reaches (keep it thin so it does not spill onto
+  what lies behind). Rotate it to put it on a wall: rotation X = 90 projects onto a wall facing +Z, upright.
+- **Inspector**: **Texture** (`Assets/Textures/...png`; its alpha cuts the shape out; empty = a plain rectangle),
+  **Normal Map** (relief: cracks, dents), **Color** (tint), **Opacity** (0 keeps only the relief and material),
+  **Normal Strength**, **Roughness** / **Metallic** / **Material Strength** (the material it gives the surface: low roughness
+  for fresh paint or blood), **Glow** (shines by itself: neon signs), **Angle Limit** (surfaces turned further than this many
+  degrees from the projection fade out), **Order** (higher is drawn on top where decals overlap), **Lifetime** / **Fade Out**
+  (seconds, in a running game; 0 = for ever).
+- **Receive decals** (Inspector > Rendering, or `obj.ReceiveDecals = false`): untick it on characters and moving things
+  so the decals around them stay on the ground.
+- **Limits**: the 64 closest decals in view show at once; up to 32 different images (decal colour images and normal maps
+  together). Images are scaled to 1024×1024 while there are 8 or fewer, 512×512 above that, so keep the aspect with the box's
+  X/Z scale. Each object only tests the decals whose box touches it.
+
+From code, `Decal.Spawn` adds one where a ray hit, facing out of the surface:
+
+```csharp
+if (Scene.PhysicsRaycast(origin, direction, 100f, out var hit))   // the physics raycast also gives the surface's normal
+{
+    var hole = Decal.Spawn(Scene, "Assets/Textures/bullet_hole.png", hit.Point, hit.Normal, size: 0.12f,
+        spin: Random.Shared.Next(360));
+    hole.Lifetime = 30f;   // fades and is deleted after 30 s
+}
+```
+
+`Decal.Orientation(normal, spin)` gives the rotation alone, to place a decal object of your own.
+
+The images are shipped with the game by Compile and with a prefab when one is saved. The MCP `create_object` tool takes
+`type: "Decal"`, and its `properties` may also set the decal's settings (`Texture`, `Color`, `Opacity`...); to change
+them later, `set_properties` with `component: "Decal"`. `screenshot` (with `focus` to frame it) shows the result.
 
 ## Skeletal animation
 

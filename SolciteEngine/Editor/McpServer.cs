@@ -7,8 +7,18 @@ using SolciteEngine.Utils;
 
 namespace SolciteEngine.Editor;
 
-/// <summary>One tool of the MCP server: its name, description, JSON schema and the code that runs it (on the editor's thread).</summary>
-public sealed record McpTool(string Name, string Description, JsonObject Schema, Func<JsonElement, string> Run);
+/// <summary>What a tool answers: text, and optionally a PNG image (sent as an MCP image content block).</summary>
+public sealed record McpReply(string Text, byte[]? Png = null);
+
+/// <summary>
+/// One tool of the MCP server: its name, description, JSON schema and the code that runs it (on the editor's thread).
+/// A tool that can only answer later (a screenshot waits for the next frame to be drawn) sets <see cref="RunLater"/>
+/// instead of <see cref="Run"/>: it is started on the editor's thread and answers when its task completes.
+/// </summary>
+public sealed record McpTool(string Name, string Description, JsonObject Schema, Func<JsonElement, string>? Run)
+{
+    public Func<JsonElement, Task<McpReply>>? RunLater { get; init; }
+}
 
 /// <summary>
 /// A small MCP (Model Context Protocol) server inside the editor: JSON-RPC over HTTP (<c>POST http://127.0.0.1:port/mcp</c>,
@@ -23,7 +33,7 @@ public sealed class McpServer : IDisposable
 
     private readonly HttpListener _listener = new();
     private readonly IReadOnlyDictionary<string, McpTool> _tools;
-    private readonly ConcurrentQueue<(McpTool tool, JsonElement args, TaskCompletionSource<(string text, bool error)> done)> _queue = new();
+    private readonly ConcurrentQueue<(McpTool tool, JsonElement args, TaskCompletionSource<(McpReply reply, bool error)> done)> _queue = new();
     private readonly CancellationTokenSource _stop = new();
 
     public McpServer(IEnumerable<McpTool> tools, int port)
@@ -54,8 +64,19 @@ public sealed class McpServer : IDisposable
     {
         while (_queue.TryDequeue(out var job))
         {
-            try { job.done.SetResult((job.tool.Run(job.args), false)); }
-            catch (Exception e) { job.done.SetResult((e.Message, true)); }
+            var done = job.done;
+            try
+            {
+                if (job.tool.RunLater is { } later)
+                {
+                    // Started here (on the editor's thread); it answers once its task completes, a frame or more later
+                    later(job.args).ContinueWith(t => done.TrySetResult(t.IsCompletedSuccessfully
+                        ? (t.Result, false)
+                        : (new McpReply(t.Exception?.InnerException?.Message ?? "The call was cancelled."), true)), TaskScheduler.Default);
+                }
+                else done.TrySetResult((new McpReply(job.tool.Run!(job.args)), false));
+            }
+            catch (Exception e) { done.TrySetResult((new McpReply(e.Message), true)); }
         }
     }
 
@@ -152,13 +173,19 @@ public sealed class McpServer : IDisposable
                     return Error(id, -32602, $"Unknown tool '{name}'");
 
                 var args = JsonSerializer.SerializeToElement(parameters!["arguments"] ?? new JsonObject());
-                var done = new TaskCompletionSource<(string, bool)>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var done = new TaskCompletionSource<(McpReply, bool)>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _queue.Enqueue((tool, args, done));
                 var finished = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(60)));
-                var (text, isError) = finished == done.Task ? done.Task.Result : ("Timed out: the editor did not run the call (is the window minimised or busy?).", true);
+                var (reply, isError) = finished == done.Task
+                    ? done.Task.Result
+                    : (new McpReply("Timed out: the editor did not run the call (is the window minimised or busy?)."), true);
+                var content = new JsonArray();
+                if (reply.Png != null)
+                    content.Add(new JsonObject { ["type"] = "image", ["data"] = Convert.ToBase64String(reply.Png), ["mimeType"] = "image/png" });
+                content.Add(new JsonObject { ["type"] = "text", ["text"] = reply.Text });
                 return Result(id, new JsonObject
                 {
-                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
+                    ["content"] = content,
                     ["isError"] = isError,
                 });
             default:

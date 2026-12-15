@@ -34,6 +34,7 @@ public sealed class PostProcess : IDisposable
     /// <summary>Set by the renderer each frame: the sun shadow map for effects that march through the scene.</summary>
     internal int Quality { get; set; }
     internal int ShadowTexture { get; set; }
+    internal int ReflectionCasterTexture { get; set; }
     internal Matrix4 ShadowMatrix { get; set; }
 
     public IReadOnlyList<PostEffect> Effects => _effects;
@@ -124,6 +125,8 @@ public sealed class PostProcess : IDisposable
     // ---- frame -----------------------------------------------------------------------------------
 
     /// <summary>Runs the whole chain and leaves the result in the window's framebuffer.</summary>
+    /// <summary>Show the scene's values as they are: no effects, no tone mapping (debug views).</summary>
+    public bool Raw { get; set; }
     /// <summary>When set, the finished image is drawn into this target instead of the window (the offline render of an Animation).</summary>
     public Framebuffer? FinalTarget { get; set; }
 
@@ -140,6 +143,7 @@ public sealed class PostProcess : IDisposable
         _context.Scene = scene;
         _context.Quality = Quality;
         _context.ShadowTexture = ShadowTexture;
+        _context.ReflectionCasterTexture = ReflectionCasterTexture;
         _context.ShadowMatrix = ShadowMatrix;
         _context.DeltaTime = now - _lastTime;
         _context.Time = now;
@@ -149,6 +153,15 @@ public sealed class PostProcess : IDisposable
         GL.Disable(EnableCap.CullFace);
         GL.Disable(EnableCap.Blend);
         GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+
+        if (Raw)
+        {
+            _context.Output = null;
+            if (FinalTarget != null) FinalTarget.Bind();
+            else Framebuffer.BindDefault(outputOffset.X, outputOffset.Y, width, height);
+            DrawToneMap(toneMapShader, sceneTexture);
+            return;
+        }
 
         _hdrRun.Clear();
         _ldrRun.Clear();
@@ -217,7 +230,7 @@ public sealed class PostProcess : IDisposable
     {
         shader.Use();
         shader.SetInt("uScene", 0);
-        shader.SetBool("uEnabled", Enabled);
+        shader.SetBool("uEnabled", Enabled && !Raw);
         shader.SetFloat("uExposure", Exposure);
         shader.SetFloat("uGamma", Gamma);
         shader.SetInt("uToneMap", (int)ToneMap);

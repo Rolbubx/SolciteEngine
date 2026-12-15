@@ -393,6 +393,7 @@ public sealed class GameExporter
         w.Line($"/// <summary>Fills a new scene with everything of '{System.Security.SecurityElement.Escape(scene.Name)}'.</summary>");
         w.Open("public static class SceneGenerator");
         w.Open("public static void Build(Scene scene)");
+        if (scene.CustomCollisions) w.Line("scene.CustomCollisions = true;   // Use your collisions");
         w.Line("EnvironmentGenerator.Build(scene);");
         w.Line("PostProcessingGenerator.Build(scene);");
         w.Line("TerrainGenerator.Build(scene);");

@@ -39,6 +39,8 @@ public sealed partial class MapEditor
         new("Cone", "primitive", () => Utils.Primitives.Cone(0.5f, 1f, 32), null),
         new("Capsule", "primitive", () => Utils.Primitives.Capsule(0.35f, 1.5f, 24), null),
         new("Torus", "primitive", () => Utils.Primitives.Torus(0.6f, 0.2f, 40, 20), null),
+        new("Puddle", "puddle", () => Utils.Primitives.Cylinder(1f, 0.1f, 32), null),
+        new("Decal", "decal", () => Utils.Primitives.Cube(1f), null),
     };
 
     private int _bottomTab;
@@ -211,6 +213,8 @@ public sealed partial class MapEditor
     {
         "primitive" => item.Name == "Sphere" ? IconKind.Sphere : IconKind.Cube,
         "model" => IconKind.Cube,
+        "puddle" => IconKind.Water,
+        "decal" => IconKind.Image,
         "prefab" => IconKind.Copy,
         "script" => IconKind.Script,
         "shader" => IconKind.Image,
