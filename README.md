@@ -1,6 +1,6 @@
 # SolciteEngine
 
-[![CI](https://github.com/Rolbubx/test/actions/workflows/ci.yml/badge.svg)](https://github.com/Rolbubx/test/actions/workflows/ci.yml)
+[![CI](https://github.com/Rolbubx/SolciteEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/Rolbubx/SolciteEngine/actions/workflows/ci.yml)
 
 SolciteEngine is a 3D game engine and map editor written in C# on .NET 8 and OpenGL. Build a scene in the editor, script
 it in C#, and ship a game that contains only the runtime it needs.
@@ -42,8 +42,8 @@ it in C#, and ship a game that contains only the runtime it needs.
 ## Getting started
 
 ```bash
-git clone https://github.com/Rolbubx/test.git
-cd test
+git clone https://github.com/Rolbubx/SolciteEngine.git
+cd SolciteEngine
 dotnet run --project SolciteEngine -c Editor
 ```
 
