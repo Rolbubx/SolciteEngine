@@ -51,17 +51,6 @@ jobs:
             exit 1
           fi
 
-  generated-game:
-    name: Generated game builds
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-      - name: Build Generated/GeneratedGame
-        run: dotnet build SolciteEngine/Generated/GeneratedGame/GeneratedGame.csproj
-
   test:
     name: Tests + release gate
     runs-on: ubuntu-latest

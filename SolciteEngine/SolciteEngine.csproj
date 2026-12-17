@@ -94,14 +94,6 @@
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
     </ItemGroup>
 
-    <!-- Compile swaps Generated/GeneratedGame in through these two folders; a leftover copy must not be built twice.
-         Generated/GeneratedGame is also a project of its own (GeneratedGame.csproj); its build folders are not ours.
-         Game.cs itself is compiled here (the editor opens the compiled map), without its standalone Main. -->
-    <ItemGroup>
-        <Compile Remove="Generated\GeneratedGame.new\**;Generated\GeneratedGame.old\**;Generated\GeneratedGame\obj\**;Generated\GeneratedGame\bin\**" />
-        <None Remove="Generated\GeneratedGame.new\**;Generated\GeneratedGame.old\**;Generated\GeneratedGame\obj\**;Generated\GeneratedGame\bin\**" />
-    </ItemGroup>
-
     <!-- The game leaves the editor and the live script compiler out (the scripts in Scripts/ are compiled into it) -->
     <ItemGroup Condition="'$(Configuration)' == 'Game'">
         <Compile Remove="Editor\**" />
@@ -114,17 +106,8 @@
         <None Include="Assets\**\*.*" Exclude="$(GameExcludedAssets)" CopyToOutputDirectory="PreserveNewest" LinkBase="Assets" />
         <!-- Prefabs saved in the editor (Prefabs/*.prefab); the game spawns them with Prefab.Spawn / Game.SpawnPrefab -->
         <None Include="Prefabs\**\*.*" CopyToOutputDirectory="PreserveNewest" LinkBase="Prefabs" />
-        <!-- Models, textures, sounds and UI images the editor shipped with the generated game (Generated/GeneratedGame/Assets) -->
-        <None Include="Generated\GeneratedGame\Assets\**\*.*" CopyToOutputDirectory="PreserveNewest" Link="Assets\Game\%(RecursiveDir)%(Filename)%(Extension)" />
     </ItemGroup>
 
-
-    <!-- The editor ships no game: the generated game (Game.cs and its Assets/Game) stays out of it. The editor opens a
-         project's saved game by compiling it in memory (ProjectLoader), so nothing of any game is built into the editor. -->
-    <ItemGroup Condition="'$(Configuration)' == 'Editor' Or '$(EmbedGeneratedGame)' == 'false'">
-        <Compile Remove="Generated\GeneratedGame\**" />
-        <None Remove="Generated\GeneratedGame\**" />
-    </ItemGroup>
 
     <!-- Runtime library only: the shaders, the UI fonts and the native libraries. A game brings its own skybox, prefabs and assets. -->
     <ItemGroup Condition="'$(EmbedGeneratedGame)' == 'false'">

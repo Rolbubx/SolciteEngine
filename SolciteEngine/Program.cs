@@ -1,8 +1,5 @@
 ﻿using SolciteEngine.Core;
 using SolciteEngine.Effects;
-#if !EDITOR
-using SolciteEngine.Generated;   // the compiled-in game: the Editor build ships none (it opens projects through ProjectLoader)
-#endif
 using SolciteEngine.UI;
 using SolciteEngine.Utils;
 using OpenTK.Mathematics;
@@ -132,9 +129,6 @@ window.RunSetup = IsEditor && (maxFrames == 0 || forceSetup);   // smoke tests s
 window.ForceSetup = forceSetup;
 window.Project = chosenProject;
 #endif
-#if !EDITOR
-if (generated && GameGenerator.IsGenerated) GameGenerator.ApplyBuildSettings(window);   // the Build window's settings (splash screen)
-#endif
 if (noSplash) window.Splash.IsActive = false;
 window.BuildGameAndExit = buildGame && IsEditor;
 window.Initialize = w =>
@@ -167,14 +161,6 @@ window.Initialize = w =>
     // The Editor build has no game inside: the sandbox's saved game is compiled in memory like any project's.
     if (generated && w.Project != null && SolciteEngine.Editor.ProjectLoader.TryBuild(w, w.Project))
     {
-        if (startScene != null) w.Scenes.LoadNow(startScene);
-        return;
-    }
-#else
-    if (generated && GameGenerator.IsGenerated)
-    {
-        Log.Info("Building the game from Generated/GeneratedGame.");
-        GameGenerator.Build(w);
         if (startScene != null) w.Scenes.LoadNow(startScene);
         return;
     }
